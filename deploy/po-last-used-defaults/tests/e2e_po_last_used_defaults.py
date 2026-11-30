@@ -12,7 +12,7 @@ Rules under test
      and come back from form-options as lastDeliveryLocationId / lastDeliveryAddress.
   C  Ship-to name: Purchase.ShipToName ('Rupesh') is returned as shipToName and printed in the PDF
      "Shipping to" box in place of the location name; blank -> location name again. MST_Location
-     keeps its name. Also: PDF label "Shipping to" and header email info@regalis.co.in.
+     keeps its name. Also: PDF label "Shipping to" and header email accounts@regalis.co.in (migration 20261130130000_CompanyEmailAccounts).
 
 Creates a Finance staff user po-lud-fin-<run>@example.test and draft POs for supplier 1 / location 2.
 Clean-up, whatever happens: test POs cancelled through the API then soft-deleted (their PO numbers
@@ -342,7 +342,7 @@ try:
     s, text = pdf_text(admin, pdf_po)
     check(f"C1 PDF of existing PO {pdf_po} downloads", s == 200 and text, s)
     check("C2 PDF box reads 'Shipping to', not 'Deliver to'", "Shipping to" in text and "Deliver to" not in text, text[:400])
-    check("C3 PDF header email is info@regalis.co.in", "info@regalis.co.in" in text, text[:400])
+    check("C3 PDF header email is accounts@regalis.co.in", "accounts@regalis.co.in" in text, text[:400])
     check(f"C4 PDF prints the ship-to name '{ship}' and not the location name '{LOC_NAME}'", ship and ship in text and LOC_NAME not in text, text[:600])
     s, _ = put_setting(admin, SHIP, "")
     o = opts(admin)

@@ -105,7 +105,7 @@ now also move the defaults. No new endpoint and no new permission.
 The e2e covers create/update for admin and Finance (Finance is refused on `PUT /api/settings` but still moves
 the defaults), blank and whitespace values, equal values (row untouched), exact text and a 4000-character value,
 refused saves (unknown supplier, no lines, non-draft PO), a missing terms row re-created, a last location
-that is not active, the PDF ("Shipping to", "Rupesh", header email info@regalis.co.in; blank ship-to name
+that is not active, the PDF ("Shipping to", "Rupesh", header email accounts@regalis.co.in since 20261130130000_CompanyEmailAccounts; blank ship-to name
 gives "RR Nagar" again), and that the location and the PO API still say "RR Nagar". Both suites put every
 setting back exactly as found (value, ModifiedDate, ModifiedBy) and cancel + soft-delete their POs. PO numbers
 used by the tests stay used.

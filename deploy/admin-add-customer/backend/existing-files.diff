@@ -1,0 +1,11 @@
+--- a/src/Regalis.Infrastructure/Regalis.Infrastructure/DependencyInjection.cs (as decompiled from local-dev api, with every earlier kit up to meeting-room-slots)
++++ b/src/Regalis.Infrastructure/Regalis.Infrastructure/DependencyInjection.cs
+@@ -178,6 +178,8 @@ public static class DependencyInjection
+ 		services.AddScoped<Regalis.Application.Finance.QuotationAccount.IQuotationAccountService, Regalis.Infrastructure.Services.QuotationAccount.QuotationAccountService>();
+ 		// quotation-payment kit (27 Nov 2026): the Payments screen's Quotations view (read-only).
+ 		services.AddScoped<Regalis.Application.Finance.QuotationPayment.IQuotationPaymentService, Regalis.Infrastructure.Services.QuotationPayment.QuotationPaymentService>();
++		// admin-add-customer kit (30 Nov 2026): Admin -> Customers -> Add New Customer (always a customer account).
++		services.AddScoped<Regalis.Application.Administration.AdminAddCustomer.IAdminCustomerCreateService, Regalis.Infrastructure.Services.AdminAddCustomer.AdminCustomerCreateService>();
+ 		services.AddScoped<SandboxPaymentGateway>();
+ 		services.AddHttpClient<RazorpayPaymentGateway>();
+ 		services.AddScoped((IServiceProvider provider) => (!string.Equals(configuration["Payments:Provider"], "Razorpay", StringComparison.OrdinalIgnoreCase)) ? ((IPaymentGateway)provider.GetRequiredService<SandboxPaymentGateway>()) : ((IPaymentGateway)provider.GetRequiredService<RazorpayPaymentGateway>()));

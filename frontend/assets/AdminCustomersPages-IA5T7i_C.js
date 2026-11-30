@@ -33,6 +33,7 @@ import {
 } from "./index-DI5X4c9f.js";
 import { c as customersApi } from "./admin-DtGep2Hs.js";
 import { displayPhone } from "./PhoneField-PH1.js";
+import { AddCustomerDialog } from "./AdminAddCustomer-AAC1.js";
 import { a as USER_STATUS } from "./admin-uaE5vem6.js";
 import { B as Badge } from "./Badge-BU5iAxex.js";
 import { C as Card } from "./Card-CNXipofE.js";
@@ -237,7 +238,9 @@ function usePagedTab(active, fetcher) {
 function AdminCustomersPage() {
   const toast = useToast();
   const navigate = useNavigate();
-  // No "Add Customer" here: customers register themselves on the Customer Portal.
+  // admin-add-customer kit: "Add New Customer" for CUSTOMER.CREATE (POST /api/customers refuses without it too).
+  const canCreate = usePermission("CUSTOMER.CREATE");
+  const [adding, setAdding] = React.useState(false);
 
   const [result, setResult] = React.useState(null);
   const [loading, setLoading] = React.useState(true);
@@ -454,8 +457,21 @@ function AdminCustomersPage() {
     null,
     el(PageHeader, {
       title: "Customers",
-      description: "All customers registered on the Customer Portal."
+      description: "All customers registered on the Customer Portal or added here by an administrator.",
+      actions: canCreate
+        ? el(Button, { onClick: () => setAdding(true), "data-testid": "add-customer" }, "Add New Customer")
+        : null
     }),
+    canCreate && adding
+      ? el(AddCustomerDialog, {
+          onClose: () => setAdding(false),
+          onCreated: (created) => {
+            setAdding(false);
+            load();
+            navigate(`/admin/customers/${created.userId}`);
+          }
+        })
+      : null,
     el(
       "div",
       { className: "custl-toolbar" },

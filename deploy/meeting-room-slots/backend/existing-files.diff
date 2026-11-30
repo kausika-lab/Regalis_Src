@@ -1,0 +1,211 @@
+--- a/src/Regalis.Application/Regalis.Application.Bookings/IAvailabilityService.cs (as decompiled from local-dev api, with the earlier kits)
++++ b/src/Regalis.Application/Regalis.Application.Bookings/IAvailabilityService.cs
+@@ -8,8 +8,11 @@
+ public interface IAvailabilityService
+ {
+ 	/// <summary>Day-grid slots for a location + type: available when at least one
+-	/// bookable workspace of that type is free for the slot.</summary>
+-	Task<List<SlotDto>> GetSlotsAsync(int locationId, int workspaceTypeId, DateOnly date, CancellationToken ct = default(CancellationToken));
++	/// bookable workspace of that type is free for the slot.
++	/// meeting-room-slots kit: for a Meeting Room the slots are the start times of the
++	/// meeting-room grid for a booking of <paramref name="durationMinutes" /> (whole hours,
++	/// default 1 hour), with the gap kept free on both sides. Ignored for every other type.</summary>
++	Task<List<SlotDto>> GetSlotsAsync(int locationId, int workspaceTypeId, DateOnly date, CancellationToken ct = default(CancellationToken), int? durationMinutes = null);
+ 
+ 	/// <summary>Workspaces for a window, with price — the customer picks one. Only the free
+ 	/// ones, unless <paramref name="includeBusy" />: then the taken ones come back too, with
+--- a/src/Regalis.API/Regalis.API.Controllers/AvailabilityController.cs (as decompiled from local-dev api, with the earlier kits)
++++ b/src/Regalis.API/Regalis.API.Controllers/AvailabilityController.cs
+@@ -18,9 +18,10 @@
+ 	[HttpGet("slots")]
+ 	[HasPermission("BOOKING.VIEW")]
+ 	[ProducesResponseType(typeof(ApiResponse<List<SlotDto>>), 200)]
+-	public async Task<IActionResult> GetSlots([FromQuery] int locationId, [FromQuery] int workspaceTypeId, [FromQuery] DateOnly date, CancellationToken ct)
++	public async Task<IActionResult> GetSlots([FromQuery] int locationId, [FromQuery] int workspaceTypeId, [FromQuery] DateOnly date, CancellationToken ct, [FromQuery] int? durationMinutes = null)
+ 	{
+-		return OkEnvelope(await availabilityService.GetSlotsAsync(locationId, workspaceTypeId, date, ct));
++		// meeting-room-slots kit: durationMinutes is read for Meeting Rooms only.
++		return OkEnvelope(await availabilityService.GetSlotsAsync(locationId, workspaceTypeId, date, ct, durationMinutes));
+ 	}
+ 
+ 	/// <summary>Free workspaces (with price) for a window. includeBusy=true also returns
+--- a/src/Regalis.Infrastructure/Regalis.Infrastructure.Services/AvailabilityService.cs (as decompiled from local-dev api, with the earlier kits)
++++ b/src/Regalis.Infrastructure/Regalis.Infrastructure.Services/AvailabilityService.cs
+@@ -25,7 +25,7 @@
+ {
+ 	private sealed record Occupancy(int WorkspaceId, DateTime StartUtc, DateTime EndUtc);
+ 
+-	public async Task<List<SlotDto>> GetSlotsAsync(int locationId, int workspaceTypeId, DateOnly date, CancellationToken ct = default(CancellationToken))
++	public async Task<List<SlotDto>> GetSlotsAsync(int locationId, int workspaceTypeId, DateOnly date, CancellationToken ct = default(CancellationToken), int? durationMinutes = null)
+ 	{
+ 		Location location = (await db.Locations.AsNoTracking().FirstOrDefaultAsync((Location l) => l.LocationId == locationId, ct)) ?? throw new NotFoundException("Location", locationId);
+ 		string value = date.DayOfWeek.ToString().Substring(0, 3).ToUpperInvariant();
+@@ -33,6 +33,11 @@
+ 		{
+ 			return new List<SlotDto>();
+ 		}
++		// meeting-room-slots kit: meeting rooms have their own grid; every other type is unchanged.
++		if (await MeetingRoomRules.IsMeetingRoomTypeAsync(db, workspaceTypeId, ct))
++		{
++			return await GetMeetingRoomSlotsAsync(location, workspaceTypeId, date, durationMinutes, ct);
++		}
+ 		int granularity = await settings.GetIntAsync("Booking.SlotGranularityMinutes", 30, ct);
+ 		DateTime dayStartUtc = IstClock.ToUtc(date.ToDateTime(location.WorkingHoursStart));
+ 		DateTime dayEndUtc = IstClock.ToUtc(date.ToDateTime(location.WorkingHoursEnd));
+@@ -56,6 +61,34 @@
+ 		return list;
+ 	}
+ 
++	/// <summary>meeting-room-slots kit: the meeting-room start times of a date for a booking of
++	/// the given whole hours. A start is available while at least one room has no booking or
++	/// block from (start - gap) to (end + gap). Same occupancy source as every other slot.</summary>
++	private async Task<List<SlotDto>> GetMeetingRoomSlotsAsync(Location location, int workspaceTypeId, DateOnly date, int? durationMinutes, CancellationToken ct)
++	{
++		int gap = await MeetingRoomRules.GapMinutesAsync(settings, ct);
++		int duration = MeetingRoomRules.SlotDuration(durationMinutes);
++		List<DateTime> starts = MeetingRoomRules.StartsUtc(location, date, duration, gap);
++		List<int> workspaceIds = await (from w in BookableWorkspacesQuery(location.LocationId, workspaceTypeId)
++			select w.WorkspaceId).ToListAsync(ct);
++		if (workspaceIds.Count == 0 || starts.Count == 0)
++		{
++			return new List<SlotDto>();
++		}
++		Dictionary<int, List<Occupancy>> occupancyByWorkspace = (from o in await LoadOccupancyAsync(workspaceIds, starts[0].AddMinutes(-gap), starts[starts.Count - 1].AddMinutes(duration + gap), ct)
++			group o by o.WorkspaceId).ToDictionary((IGrouping<int, Occupancy> g) => g.Key, (IGrouping<int, Occupancy> g) => g.ToList());
++		List<SlotDto> list = new List<SlotDto>();
++		foreach (DateTime start in starts)
++		{
++			DateTime end = start.AddMinutes(duration);
++			DateTime from = start.AddMinutes(-gap);
++			DateTime to = end.AddMinutes(gap);
++			bool isAvailable = workspaceIds.Any((int id) => !occupancyByWorkspace.TryGetValue(id, out var taken) || !taken.Any((Occupancy o) => o.StartUtc < to && from < o.EndUtc));
++			list.Add(new SlotDto(start, end, isAvailable));
++		}
++		return list;
++	}
++
+ 	public async Task<List<AvailableWorkspaceDto>> GetAvailableWorkspacesAsync(int locationId, int workspaceTypeId, DateTime startUtc, int durationMinutes, CancellationToken ct = default(CancellationToken), bool includeBusy = false)
+ 	{
+ 		DateTime endUtc = startUtc.AddMinutes(durationMinutes);
+@@ -66,7 +99,9 @@
+ 		{
+ 			return new List<AvailableWorkspaceDto>();
+ 		}
+-		HashSet<int> busyIds = (await LoadOccupancyAsync(workspaces.Select((Workspace w) => w.WorkspaceId).ToList(), startUtc, endUtc, ct)).Select((Occupancy o) => o.WorkspaceId).ToHashSet();
++		// meeting-room-slots kit: a meeting room also needs the gap free before and after.
++		int gap = (await MeetingRoomRules.IsMeetingRoomTypeAsync(db, workspaceTypeId, ct)) ? (await MeetingRoomRules.GapMinutesAsync(settings, ct)) : 0;
++		HashSet<int> busyIds = (await LoadOccupancyAsync(workspaces.Select((Workspace w) => w.WorkspaceId).ToList(), startUtc.AddMinutes(-gap), endUtc.AddMinutes(gap), ct)).Select((Occupancy o) => o.WorkspaceId).ToHashSet();
+ 		return (from w in workspaces
+ 			where includeBusy || !busyIds.Contains(w.WorkspaceId)
+ 			orderby w.WorkspaceCode
+@@ -111,11 +146,15 @@
+ 		{
+ 			return new AvailabilityCheckResponse(IsAvailable: false, "NotBookable");
+ 		}
+-		if (await db.Bookings.AnyAsync((Booking b) => b.WorkspaceId == request.WorkspaceId && Enumerable.Contains(Booking.OccupancyStatuses, b.Status) && b.StartUtc < request.EndUtc && request.StartUtc < b.EndUtc, ct))
++		// meeting-room-slots kit: a meeting room also needs the gap free before and after.
++		int gap = (await MeetingRoomRules.IsMeetingRoomTypeAsync(db, workspace.WorkspaceTypeId, ct)) ? (await MeetingRoomRules.GapMinutesAsync(settings, ct)) : 0;
++		DateTime from = request.StartUtc.AddMinutes(-gap);
++		DateTime to = request.EndUtc.AddMinutes(gap);
++		if (await db.Bookings.AnyAsync((Booking b) => b.WorkspaceId == request.WorkspaceId && Enumerable.Contains(Booking.OccupancyStatuses, b.Status) && b.StartUtc < to && from < b.EndUtc, ct))
+ 		{
+ 			return new AvailabilityCheckResponse(IsAvailable: false, "Booked");
+ 		}
+-		return (await db.WorkspaceBlocks.AnyAsync((WorkspaceBlock k) => k.WorkspaceId == request.WorkspaceId && k.IsActive && k.StartUtc < request.EndUtc && request.StartUtc < k.EndUtc, ct)) ? new AvailabilityCheckResponse(IsAvailable: false, "Blocked") : new AvailabilityCheckResponse(IsAvailable: true, null);
++		return (await db.WorkspaceBlocks.AnyAsync((WorkspaceBlock k) => k.WorkspaceId == request.WorkspaceId && k.IsActive && k.StartUtc < to && from < k.EndUtc, ct)) ? new AvailabilityCheckResponse(IsAvailable: false, "Blocked") : new AvailabilityCheckResponse(IsAvailable: true, null);
+ 	}
+ 
+ 	private IQueryable<Workspace> BookableWorkspacesQuery(int locationId, int workspaceTypeId)
+--- a/src/Regalis.Infrastructure/Regalis.Infrastructure.Services/BookingEngineLocks.cs (as decompiled from local-dev api, with the earlier kits)
++++ b/src/Regalis.Infrastructure/Regalis.Infrastructure.Services/BookingEngineLocks.cs
+@@ -15,7 +15,10 @@
+ {
+ 	/// <summary>Runs the documented availability predicate under UPDLOCK/HOLDLOCK
+ 	/// inside the caller's serializable transaction; the key-range locks block a
+-	/// concurrent insert of a conflicting row until the transaction ends.</summary>
++	/// concurrent insert of a conflicting row until the transaction ends.
++	/// meeting-room-slots kit: for a Meeting Room (type code MEETING_ROOM) the window is widened by
++	/// Booking.MeetingRoomGapMinutes on both sides, so no booking or block may sit inside the gap.
++	/// Every other workspace: gap 0, the predicate is unchanged.</summary>
+ 	public static async Task<int> CountConflictsAsync(RegalisDbContext db, int workspaceId, DateTime startUtc, DateTime endUtc, long? excludeBookingId, CancellationToken ct)
+ 	{
+ 		DbConnection connection = db.Database.GetDbConnection();
+@@ -27,11 +30,14 @@
+ 		await using (DbCommand command = connection.CreateCommand())
+ 		{
+ 			command.Transaction = db.Database.CurrentTransaction.GetDbTransaction();
+-			command.CommandText = "SET NOCOUNT ON;\r\nDECLARE @holdMinutes int = ISNULL((SELECT TOP (1) TRY_CAST(SettingValue AS int) FROM dbo.MST_AppSetting WHERE SettingKey = 'Booking.PendingHoldMinutes' AND IsDeleted = 0), 10);\r\nDECLARE @lapsed TABLE (BookingId bigint);\r\nUPDATE dbo.TRN_Booking WITH (UPDLOCK, HOLDLOCK) SET Status = 6, ModifiedDate = SYSUTCDATETIME()\r\n  OUTPUT inserted.BookingId INTO @lapsed\r\n  WHERE WorkspaceId = @workspaceId AND IsDeleted = 0 AND Status = 1\r\n    AND BookingId <> @excludeBookingId\r\n    AND StartUtc < @endUtc AND @startUtc < EndUtc\r\n    AND CreatedDate < DATEADD(minute, -@holdMinutes, SYSUTCDATETIME());\r\nINSERT dbo.TRN_BookingStatusHistory (BookingId, FromStatus, ToStatus, ChangedByUserId, ChangedUtc, Reason)\r\n  SELECT BookingId, 1, 6, 0, SYSUTCDATETIME(), CONCAT('Hold expired after ', @holdMinutes, ' minutes without payment.') FROM @lapsed;\r\nSELECT\r\n  (SELECT COUNT(*) FROM dbo.TRN_Booking WITH (UPDLOCK, HOLDLOCK)\r\n    WHERE WorkspaceId = @workspaceId AND IsDeleted = 0\r\n      AND Status IN (1,2,3)\r\n      AND BookingId <> @excludeBookingId\r\n      AND StartUtc < @endUtc AND @startUtc < EndUtc)\r\n+ (SELECT COUNT(*) FROM dbo.TRN_WorkspaceBlock WITH (UPDLOCK, HOLDLOCK)\r\n    WHERE WorkspaceId = @workspaceId AND IsDeleted = 0 AND IsActive = 1\r\n      AND StartUtc < @endUtc AND @startUtc < EndUtc);";
++			command.CommandText = "SET NOCOUNT ON;\r\nDECLARE @holdMinutes int = ISNULL((SELECT TOP (1) TRY_CAST(SettingValue AS int) FROM dbo.MST_AppSetting WHERE SettingKey = 'Booking.PendingHoldMinutes' AND IsDeleted = 0), 10);\r\nDECLARE @gap int = 0;\r\nIF EXISTS (SELECT 1 FROM dbo.MST_Workspace w JOIN dbo.MST_WorkspaceType t ON t.WorkspaceTypeId = w.WorkspaceTypeId WHERE w.WorkspaceId = @workspaceId AND t.TypeCode = @meetingRoomCode)\r\n  SET @gap = ISNULL((SELECT TOP (1) TRY_CAST(SettingValue AS int) FROM dbo.MST_AppSetting WHERE SettingKey = @gapKey AND IsDeleted = 0), @gapDefault);\r\nIF @gap < 0 SET @gap = 0;\r\nDECLARE @fromUtc datetime2 = DATEADD(minute, -@gap, CAST(@startUtc AS datetime2)), @toUtc datetime2 = DATEADD(minute, @gap, CAST(@endUtc AS datetime2));\r\nDECLARE @lapsed TABLE (BookingId bigint);\r\nUPDATE dbo.TRN_Booking WITH (UPDLOCK, HOLDLOCK) SET Status = 6, ModifiedDate = SYSUTCDATETIME()\r\n  OUTPUT inserted.BookingId INTO @lapsed\r\n  WHERE WorkspaceId = @workspaceId AND IsDeleted = 0 AND Status = 1\r\n    AND BookingId <> @excludeBookingId\r\n    AND StartUtc < @toUtc AND @fromUtc < EndUtc\r\n    AND CreatedDate < DATEADD(minute, -@holdMinutes, SYSUTCDATETIME());\r\nINSERT dbo.TRN_BookingStatusHistory (BookingId, FromStatus, ToStatus, ChangedByUserId, ChangedUtc, Reason)\r\n  SELECT BookingId, 1, 6, 0, SYSUTCDATETIME(), CONCAT('Hold expired after ', @holdMinutes, ' minutes without payment.') FROM @lapsed;\r\nSELECT\r\n  (SELECT COUNT(*) FROM dbo.TRN_Booking WITH (UPDLOCK, HOLDLOCK)\r\n    WHERE WorkspaceId = @workspaceId AND IsDeleted = 0\r\n      AND Status IN (1,2,3)\r\n      AND BookingId <> @excludeBookingId\r\n      AND StartUtc < @toUtc AND @fromUtc < EndUtc)\r\n+ (SELECT COUNT(*) FROM dbo.TRN_WorkspaceBlock WITH (UPDLOCK, HOLDLOCK)\r\n    WHERE WorkspaceId = @workspaceId AND IsDeleted = 0 AND IsActive = 1\r\n      AND StartUtc < @toUtc AND @fromUtc < EndUtc);";
+ 			AddParameter(command, "@workspaceId", workspaceId);
+ 			AddParameter(command, "@startUtc", startUtc);
+ 			AddParameter(command, "@endUtc", endUtc);
+ 			AddParameter(command, "@excludeBookingId", excludeBookingId ?? (-1));
++			AddParameter(command, "@meetingRoomCode", MeetingRoomRules.TypeCode);
++			AddParameter(command, "@gapKey", MeetingRoomRules.GapSettingKey);
++			AddParameter(command, "@gapDefault", MeetingRoomRules.DefaultGapMinutes);
+ 			result = Convert.ToInt32(await command.ExecuteScalarAsync(ct));
+ 		}
+ 		return result;
+--- a/src/Regalis.Infrastructure/Regalis.Infrastructure.Services/BookingService.cs (as decompiled from local-dev api, with the earlier kits)
++++ b/src/Regalis.Infrastructure/Regalis.Infrastructure.Services/BookingService.cs
+@@ -908,6 +908,8 @@
+ 	{
+ 		DateTime nowUtc = clock.UtcNow;
+ 		int granularity = await settings.GetIntAsync("Booking.SlotGranularityMinutes", 30, ct);
++		// meeting-room-slots kit: meeting rooms are whole hours on the meeting-room grid instead of the slot granularity.
++		bool meetingRoom = await MeetingRoomRules.IsMeetingRoomTypeAsync(db, workspace.WorkspaceTypeId, ct);
+ 		int minMinutes = await settings.GetIntAsync("Booking.MinMinutes", 30, ct);
+ 		int maxMinutes = await settings.GetIntAsync("Booking.MaxMinutes", 480, ct);
+ 		int num = await settings.GetIntAsync("Booking.AdvanceDays", 60, ct);
+@@ -923,13 +925,21 @@
+ 		{
+ 			throw new BusinessRuleException($"Duration must be between {minMinutes} and {maxMinutes} minutes.");
+ 		}
+-		if (durationMinutes % granularity != 0)
++		if (meetingRoom)
++		{
++			MeetingRoomRules.CheckDuration(durationMinutes);
++		}
++		else if (durationMinutes % granularity != 0)
+ 		{
+ 			throw new BusinessRuleException($"Duration must be a multiple of {granularity} minutes.");
+ 		}
+ 		DateTime dateTime = IstClock.ToIst(startUtc);
+ 		DateTime dateTime2 = IstClock.ToIst(startUtc.AddMinutes(durationMinutes));
+-		if (dateTime.Minute % granularity != 0 || dateTime.Second != 0)
++		if (meetingRoom)
++		{
++			MeetingRoomRules.CheckStart(workspace.Location, dateTime, await MeetingRoomRules.GapMinutesAsync(settings, ct));
++		}
++		else if (dateTime.Minute % granularity != 0 || dateTime.Second != 0)
+ 		{
+ 			throw new BusinessRuleException($"Start time must align to {granularity}-minute slots.");
+ 		}
+--- a/src/Regalis.Infrastructure/Regalis.Infrastructure.Services/BookingMutationService.cs (as decompiled from local-dev api, with the earlier kits)
++++ b/src/Regalis.Infrastructure/Regalis.Infrastructure.Services/BookingMutationService.cs
+@@ -201,6 +201,11 @@
+ 					throw new BusinessRuleException("The booking has already ended.");
+ 				}
+ 				int granularity = await settings.GetIntAsync("Booking.SlotGranularityMinutes", 30, ct);
++				// meeting-room-slots kit: a meeting room is extended by whole hours (the gap after it is checked by the lock below).
++				if (await MeetingRoomRules.IsMeetingRoomTypeAsync(db, booking.WorkspaceTypeId, ct))
++				{
++					granularity = MeetingRoomRules.HourMinutes;
++				}
+ 				int num = await settings.GetIntAsync("Booking.MaxMinutes", 480, ct);
+ 				if (request.AdditionalMinutes % granularity != 0)
+ 				{
+@@ -354,7 +359,12 @@
+ 		}
+ 		DateTime dateTime = IstClock.ToIst(startUtc);
+ 		DateTime dateTime2 = IstClock.ToIst(startUtc.AddMinutes(durationMinutes));
+-		if (dateTime.Minute % granularity != 0 || dateTime.Second != 0)
++		// meeting-room-slots kit: a meeting room moves to a start on the meeting-room grid (its duration is kept).
++		if (await MeetingRoomRules.IsMeetingRoomTypeAsync(db, workspace.WorkspaceTypeId, ct))
++		{
++			MeetingRoomRules.CheckStart(workspace.Location, dateTime, await MeetingRoomRules.GapMinutesAsync(settings, ct));
++		}
++		else if (dateTime.Minute % granularity != 0 || dateTime.Second != 0)
+ 		{
+ 			throw new BusinessRuleException($"Start time must align to {granularity}-minute slots.");
+ 		}

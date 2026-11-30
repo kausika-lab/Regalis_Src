@@ -481,6 +481,16 @@ function Ee(RGprops) {
   const isMonthlyType = (t) => !!t && MONTHLY_TYPES.test(t.typeCode ?? "");
   const isM = isMonthlyType(T.find((t) => String(t.workspaceTypeId) === v));
   const isDeskType = /^DESK$/i.test(T.find((t) => String(t.workspaceTypeId) === v)?.typeCode ?? "");
+  /* meeting-room-slots kit: a Meeting Room (type code MEETING_ROOM) is booked on one date, by the whole
+     hour, at the start times the server's meeting-room grid offers (opening time, then every hour plus
+     the gap kept free between bookings). Every other type is unchanged. */
+  const isMR = /^MEETING_ROOM$/i.test(T.find((t) => String(t.workspaceTypeId) === v)?.typeCode ?? "");
+  a.useEffect(() => {
+    isMR && A !== b && q(b);
+  }, [isMR, b, A]);
+  a.useEffect(() => {
+    isMR && m % 60 !== 0 && ce(60);
+  }, [isMR, m]);
   const [mMonths, setMMonths] = a.useState(null);
   const mEnd = mMonths && b ? termEnd(b, mMonths) : null;
 
@@ -509,15 +519,22 @@ function Ee(RGprops) {
       return;
     }
     G(!0);
-    H(null);
+    isMR || H(null);
     try {
-      re(await ae.slots(Number(j), Number(v), b));
+      /* meeting-room-slots kit: a Meeting Room's start times depend on the duration (a start is offered
+         only if the booking and the gap after it fit), so the duration goes with the request. The chosen
+         start is kept while it is still free. */
+      const list = isMR
+        ? await fe(je.get("/availability/slots", { params: { locationId: Number(j), workspaceTypeId: Number(v), date: b, durationMinutes: m } }))
+        : await ae.slots(Number(j), Number(v), b);
+      re(list);
+      isMR && H((cur) => (cur && (list || []).some((s) => s.startUtc === cur && s.isAvailable) ? cur : null));
     } catch (t) {
       o.error(t instanceof y ? t.message : "Failed to load slots.");
     } finally {
       G(!1);
     }
-  }, [j, v, b, W, isVO, isM, isCustom]);
+  }, [j, v, b, W, isVO, isM, isCustom, isMR, isMR ? m : 0]);
   a.useEffect(() => {
     I();
   }, [I]);
@@ -948,6 +965,8 @@ function Ee(RGprops) {
   );
   const dayRateOf = (t) =>
     plan && plan.length > 0 ? (t.pricePerHour * plan[0].minutes) / 60 : null;
+  /* meeting-room-slots kit: the gap between meeting-room bookings, as the server's grid spaces the starts. */
+  const mrGap = isMR && D && D.length > 1 ? Math.round((parseUtc(D[1].startUtc).getTime() - parseUtc(D[0].startUtc).getTime()) / 6e4) - 60 : 0;
   const canContinue = !pastStart && (!RGadm || !!RGcid) && (isVO
     ? !!voPlan && !!b
     : isM
@@ -1052,18 +1071,19 @@ function Ee(RGprops) {
                 style: { marginBottom: 0 },
                 children: [
                   e.jsx(ee, {
-                    label: isVO || isM ? "Starts on" : "From date",
+                    label: isVO || isM ? "Starts on" : isMR ? "Date" : "From date",
                     type: "date",
                     value: b,
                     onChange: (t) => {
                       const s = t.target.value;
                       pastPick.current = !0;
                       ie(s);
-                      s > A && q(s);
+                      (isMR || s > A) && q(s);
                     },
                   }),
                   !isVO &&
                     !isM &&
+                    !isMR &&
                     e.jsx(ee, {
                       label: "To date",
                       type: "date",
@@ -1081,7 +1101,7 @@ function Ee(RGprops) {
                     e.jsx(ve, {
                       label: "Duration",
                       value: String(m),
-                      options: Ce.map((t) => ({
+                      options: (isMR ? Ce.filter((t) => t % 60 === 0) : Ce).map((t) => ({
                         value: t,
                         label:
                           t < 60
@@ -1111,6 +1131,8 @@ function Ee(RGprops) {
                   ? "A Virtual Office is sold by the month, not by the hour — the minimum term is 1 month."
                   : isM
                     ? "Desks and cabins are booked by the month. Pick a term, then choose a workspace that is free for the whole term."
+                    : isMR
+                    ? `Booked by the whole hour on one date · pick a start time below${mrGap > 0 ? ` · start times leave a ${mrGap}-minute gap between bookings` : ""}`
                     : nDays > 0
                     ? `${nDays} day${nDays === 1 ? "" : "s"}${W ? " · pick a start time below" : " · booked as a whole day on each date"}`
                     : "The To date cannot be before the From date.",

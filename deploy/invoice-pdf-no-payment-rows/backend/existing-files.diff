@@ -1,0 +1,17 @@
+--- a/Regalis.Infrastructure/Reporting/InvoicePdfGenerator.cs
++++ b/Regalis.Infrastructure/Reporting/InvoicePdfGenerator.cs
+@@ facts table, after the "Paid On" row @@
+ 							Fact(facts, "Paid On", IstClock.IstDateOf(valueOrDefault).ToString("dd MMM yyyy"));
+ 							}
+-							// invoice-pdf-gst-details kit: how the invoice was paid (live payment records only).
+-							if (!string.IsNullOrWhiteSpace(extras.GstDetails?.PaymentMode))
+-							{
+-								Fact(facts, "Payment Mode", extras.GstDetails.PaymentMode);
+-							}
+-							if (!string.IsNullOrWhiteSpace(extras.GstDetails?.PaymentReference))
+-							{
+-								Fact(facts, "Reference", extras.GstDetails.PaymentReference);
+-							}
++							// invoice-pdf-no-payment-rows kit (1 Dec 2026): the user asked for Payment Mode and
++							// Reference to be removed from the PDF, so the gst-details rows are no longer printed.
+ 						});

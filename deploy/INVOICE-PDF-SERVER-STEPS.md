@@ -6,11 +6,12 @@ check it, and go to live only after the owner approves.
 | Order | Kit | What it changes on the invoice PDF |
 |---|---|---|
 | 1 | `deploy/invoice-pdf-layout` | Regalis header (address, GSTIN, phone, email, website); Bill To + Ship To; signatures after Terms & Conditions |
-| 2 | `deploy/invoice-pdf-gst-details` | SAC 997212 when a line has none; invoice terms on quotation invoices; Payment Mode + Reference; "Reverse Charge: No" |
+| 2 | `deploy/invoice-pdf-gst-details` | SAC 997212 when a line has none; invoice terms on quotation invoices; "Reverse Charge: No" (its Payment Mode + Reference rows are removed again by kit 4) |
 | 3 | `deploy/invoice-pdf-more-details` | Bank details beside the totals; RR Nagar centre address; customer State line; unit under Qty; service period on quotation lines (only when the quotation line stores dates); tighter spacing |
+| 4 | `deploy/invoice-pdf-no-payment-rows` | Removes the Payment Mode and Reference rows (code only, no database step) |
 
 All three change only what the PDF prints. Calculations, GST, totals and stored invoices are not touched.
-Git: branch `RSK/Bugs`, commits 5125d6f, 3681736, bd546ec.
+Git: branch `RSK/Bugs`, commits 5125d6f, 3681736, bd546ec, plus the no-payment-rows commit.
 
 ## What you need
 
@@ -74,6 +75,7 @@ For each kit:
    - layout: `Reporting\InvoicePdfParties.cs`, `Services\InvoicePdfLayout\InvoicePdfPartiesLoader.cs`
    - gst-details: `Reporting\InvoicePdfGstDetails.cs`, `Services\InvoicePdfLayout\InvoicePdfGstDetailsLoader.cs`
    - more-details: `Reporting\InvoicePdfMoreDetails.cs`, `Services\InvoicePdfLayout\InvoicePdfMoreDetailsLoader.cs`
+   - no-payment-rows: no new files; its diff only removes the Payment Mode / Reference rows
 
    The project uses SDK-style globbing, so new `.cs` files are picked up without editing the csproj. If the
    server's csproj lists files explicitly, add them.
@@ -104,7 +106,8 @@ invoice, and an unpaid one. On each, check:
 - [ ] Ship To shows "Regalis WorkSpace - RR Nagar", the centre address, "For: <customer>", and the space and dates for bookings and passes.
 - [ ] HSN/SAC 997212, and a unit under Qty.
 - [ ] "Place Of Supply: Karnataka (29) | Reverse Charge: No".
-- [ ] On paid invoices, Payment Mode (for example Razorpay or Cash) and Reference.
+- [ ] No Payment Mode or Reference rows (Paid On stays on paid invoices).
+- [ ] The Regalis logo top-left, beside the company details.
 - [ ] Bank details beside the totals.
 - [ ] Invoice Terms & Conditions, also on quotation invoices, then Authorized and Receiver Signature, on **one page** for a one-item invoice.
 - [ ] Sub Total, CGST, SGST, Total, Payment Made, Balance Due and the amount in words are the same as the PDF downloaded before the deploy.

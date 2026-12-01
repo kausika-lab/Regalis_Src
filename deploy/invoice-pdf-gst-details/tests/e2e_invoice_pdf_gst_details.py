@@ -213,18 +213,10 @@ def main():
         if quotation_id and default_terms.strip():
             check(f"{name}: no quotation terms on a quotation invoice", "quotation is valid" not in flat.lower())
 
-        # 3. payment mode and reference
-        want_mode, want_ref = expected_payment(i, paid_amount, payment_id)
-        if want_mode:
-            check(f"{name}: Payment Mode {want_mode!r}", f"Payment Mode {want_mode}" in flat)
-            if has_paid_on == "1":
-                check(f"{name}: Payment Mode after Paid On", 0 <= flat.find("Paid On") < flat.find("Payment Mode"))
-        else:
-            check(f"{name}: no Payment Mode row", "Payment Mode" not in flat)
-        if want_ref:
-            check(f"{name}: Reference {want_ref!r}", norm(f"Reference {want_ref}").replace(" ", "") in flat.replace(" ", ""))
-        else:
-            check(f"{name}: no Reference row", re.search(r"(^| )Reference ", flat) is None)
+        # 3. payment mode and reference: removed at the user's request on 1 Dec 2026
+        #    (kit deploy/invoice-pdf-no-payment-rows). Neither row may appear on any invoice.
+        check(f"{name}: no Payment Mode row", "Payment Mode" not in flat)
+        check(f"{name}: no Reference row", re.search(r"(^| )Reference ", flat) is None)
 
         # 4. reverse charge
         check(f"{name}: Reverse Charge: No on the place of supply line",

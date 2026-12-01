@@ -1,0 +1,11 @@
+--- a/src/Regalis.Infrastructure/Regalis.Infrastructure/DependencyInjection.cs (as decompiled from local-dev api, with every earlier kit up to welcome-popup)
++++ b/src/Regalis.Infrastructure/Regalis.Infrastructure/DependencyInjection.cs
+@@ -184,6 +184,8 @@
+ 		services.AddScoped<Regalis.Application.Administration.AdminAddCustomer.IAdminCustomerCreateService, Regalis.Infrastructure.Services.AdminAddCustomer.AdminCustomerCreateService>();
+ 		// welcome-popup kit (1 Dec 2026): the Customer Portal's one-time welcome pop-up (MST_User.WelcomeShown).
+ 		services.AddScoped<Regalis.Application.Auth.WelcomePopup.IWelcomePopupService, Regalis.Infrastructure.Services.WelcomePopup.WelcomePopupService>();
++		// booking-start-end-popup kit (1 Dec 2026): the Customer Portal's booking started / ended pop-ups (TRN_BookingPopupSeen).
++		services.AddScoped<Regalis.Application.Bookings.BookingPopups.IBookingPopupService, Regalis.Infrastructure.Services.BookingPopups.BookingPopupService>();
+ 		services.AddScoped<SandboxPaymentGateway>();
+ 		services.AddHttpClient<RazorpayPaymentGateway>();
+ 		services.AddScoped((IServiceProvider provider) => (!string.Equals(configuration["Payments:Provider"], "Razorpay", StringComparison.OrdinalIgnoreCase)) ? ((IPaymentGateway)provider.GetRequiredService<SandboxPaymentGateway>()) : ((IPaymentGateway)provider.GetRequiredService<RazorpayPaymentGateway>()));

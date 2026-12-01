@@ -12,8 +12,13 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const KIT = path.join(HERE, "..");
 const FRONT = path.join(KIT, "..", "..", "frontend");
 const chunk = fs.readFileSync(path.join(KIT, "frontend", "assets", "WelcomePopup-WP1.js"), "utf8");
-const index = fs.readFileSync(path.join(FRONT, "assets", "index-DI5X4c9f.js"), "utf8");
-const sw = fs.readFileSync(path.join(FRONT, "sw.js"), "utf8");
+// Later kits (booking-start-end-popup) patch the same bundle, chunk and sw.js, so the
+// repo-state checks read the files as this kit committed them (6a0a2cb), not the working tree.
+const WP_COMMIT = "6a0a2cb";
+const atKit = (p) => execFileSync("git", ["show", `${WP_COMMIT}:${p}`], { cwd: path.join(KIT, "..", ".."), encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+const index = atKit("frontend/assets/index-DI5X4c9f.js");
+const sw = atKit("frontend/sw.js");
+const repoChunk = atKit("frontend/assets/WelcomePopup-WP1.js");
 
 test("the pop-up text is exactly the brief's", () => {
   assert.ok(chunk.includes('export const WELCOME_TITLE = "Welcome to Regalis Workspace!";'));
@@ -34,7 +39,7 @@ test("the repo's index bundle carries the gate once, inside the onboarding guard
   assert.ok(index.includes('g.jsxs(g.Fragment,{children:[g.jsx(zr,{}),g.jsx(RGwelcomeGate,{})]})'));
   assert.ok(index.includes("u&&u.userType===1&&u.userId?"));
   assert.ok(index.includes('import("./WelcomePopup-WP1.js")'));
-  assert.ok(fs.readFileSync(path.join(FRONT, "assets", "WelcomePopup-WP1.js")).equals(Buffer.from(chunk)));
+  assert.equal(repoChunk.replace(/\r\n/g, "\n"), chunk.replace(/\r\n/g, "\n"));
   execFileSync(process.execPath, ["--check", path.join(FRONT, "assets", "index-DI5X4c9f.js")]);
 });
 

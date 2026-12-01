@@ -31,6 +31,20 @@ export const welcomeApi = {
 const doneKey = (userId) => `regalis-welcome-done-${userId}`;
 const asked = new Set(); // user ids already asked in this page load
 
+// booking-start-end-popup kit (1 Dec 2026): the booking pop-ups wait for this, so the welcome pop-up always comes first.
+// Settled when the welcome pop-up is not needed (show false, already done this session, or the check failed) or closed.
+const welcomeSettled = new Set();
+const welcomeWaiters = new Map();
+function settleWelcome(userId) {
+  welcomeSettled.add(userId);
+  (welcomeWaiters.get(userId) || []).forEach((f) => f());
+  welcomeWaiters.delete(userId);
+}
+export function whenWelcomeDone(userId) {
+  if (welcomeSettled.has(userId)) return Promise.resolve();
+  return new Promise((resolve) => welcomeWaiters.set(userId, [...(welcomeWaiters.get(userId) || []), resolve]));
+}
+
 const CSS = `
 .welcome-pop{text-align:center;padding:var(--space-2) 0}
 .welcome-pop__crown{display:block;width:70px;height:56px;object-fit:contain;margin:0 auto var(--space-4)}
@@ -55,15 +69,16 @@ export function WelcomePopup({ userId, onGetStarted }) {
   React.useEffect(() => {
     if (!userId || asked.has(userId)) return;
     try {
-      if (sessionStorage.getItem(doneKey(userId))) return;
+      if (sessionStorage.getItem(doneKey(userId))) return settleWelcome(userId);
     } catch {}
     asked.add(userId);
     welcomeApi
       .status()
       .then((d) => {
         if (d && d.show === true) setOpen(true);
+        else settleWelcome(userId);
       })
-      .catch(() => {});
+      .catch(() => settleWelcome(userId));
   }, [userId]);
 
   const finish = React.useCallback(
@@ -80,6 +95,7 @@ export function WelcomePopup({ userId, onGetStarted }) {
       }
       setOpen(false);
       setBusy(false);
+      settleWelcome(userId);
       if (goHome && onGetStarted) onGetStarted();
     },
     [busy, userId, onGetStarted]

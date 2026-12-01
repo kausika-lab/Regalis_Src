@@ -1,0 +1,11 @@
+--- a/src/Regalis.Infrastructure/Regalis.Infrastructure/DependencyInjection.cs (as decompiled from local-dev api, with every earlier kit up to invoice-pdf-more-details)
++++ b/src/Regalis.Infrastructure/Regalis.Infrastructure/DependencyInjection.cs
+@@ -182,6 +182,8 @@
+ 		services.AddScoped<Regalis.Application.Finance.QuotationPayment.IQuotationPaymentService, Regalis.Infrastructure.Services.QuotationPayment.QuotationPaymentService>();
+ 		// admin-add-customer kit (30 Nov 2026): Admin -> Customers -> Add New Customer (always a customer account).
+ 		services.AddScoped<Regalis.Application.Administration.AdminAddCustomer.IAdminCustomerCreateService, Regalis.Infrastructure.Services.AdminAddCustomer.AdminCustomerCreateService>();
++		// welcome-popup kit (1 Dec 2026): the Customer Portal's one-time welcome pop-up (MST_User.WelcomeShown).
++		services.AddScoped<Regalis.Application.Auth.WelcomePopup.IWelcomePopupService, Regalis.Infrastructure.Services.WelcomePopup.WelcomePopupService>();
+ 		services.AddScoped<SandboxPaymentGateway>();
+ 		services.AddHttpClient<RazorpayPaymentGateway>();
+ 		services.AddScoped((IServiceProvider provider) => (!string.Equals(configuration["Payments:Provider"], "Razorpay", StringComparison.OrdinalIgnoreCase)) ? ((IPaymentGateway)provider.GetRequiredService<SandboxPaymentGateway>()) : ((IPaymentGateway)provider.GetRequiredService<RazorpayPaymentGateway>()));

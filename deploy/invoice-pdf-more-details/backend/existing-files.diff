@@ -1,0 +1,244 @@
+# invoice-pdf-more-details: edits to EXISTING server source files (apply by hand; the server source has
+# drifted, so match on the context lines, not the line numbers). Baseline: the source as it is AFTER the
+# invoice-pdf-layout and invoice-pdf-gst-details kits (apply their existing-files.diff first). Decompiled
+# from the Dev API DLLs of 1 Dec 2026 08:35. The decompiler writes .Element((Func<IContainer, IContainer>)Body,
+# "Body", "Generate", "<path>", <line>) for the plain .Element(Body) calls in the real source; in the Qty hunk
+# change only the .Text($"{item.Quantity:0.##}") part of the Qty cell.
+# New files (copy as is):
+#   Regalis.Infrastructure/Reporting/InvoicePdfMoreDetails.cs
+#   Regalis.Infrastructure/Services/InvoicePdfLayout/InvoicePdfMoreDetailsLoader.cs
+# Files changed: InvoicePdfExtras.cs (1 line), InvoiceService.cs (2 lines), InvoicePdfGenerator.cs (State line
+# under Bill To, Ship To address, period line under the item, unit under the quantity, bank details moved
+# from the full-width strip into the left column beside the totals, one item per line, with the account type;
+# smaller vertical gaps so a one-item invoice fits on one page: content Spacing 14->9, content PaddingTop 14->8,
+# TAX INVOICE row PaddingTop 10->6, Ship To gap 8->6, terms PaddingTop 10->6, signature row PaddingTop 18->10,
+# Signature line PaddingTop 26->20, Body PaddingVertical 8->6, Head PaddingVertical 7->5, Fact Padding 6->5).
+
+
+--- a/Regalis.Infrastructure/Reporting/InvoicePdfExtras.cs
++++ b/Regalis.Infrastructure/Reporting/InvoicePdfExtras.cs
+@@ -3,4 +3,4 @@
+ /// <summary>What the tax invoice prints besides the invoice row itself: the logo and the
+ /// company-level details (place of supply, bank strip, default terms) read from settings
+ /// when the PDF is made.</summary>
+-public sealed record InvoicePdfExtras(byte[]? Logo = null, string? PlaceOfSupply = null, string? BankAccountName = null, string? BankAccountNumber = null, string? BankIfsc = null, string? BankBranch = null, string? DefaultTerms = null, InvoicePdfParties? Parties = null, InvoicePdfGstDetails? GstDetails = null);
++public sealed record InvoicePdfExtras(byte[]? Logo = null, string? PlaceOfSupply = null, string? BankAccountName = null, string? BankAccountNumber = null, string? BankIfsc = null, string? BankBranch = null, string? DefaultTerms = null, InvoicePdfParties? Parties = null, InvoicePdfGstDetails? GstDetails = null, InvoicePdfMoreDetails? MoreDetails = null);
+--- a/Regalis.Infrastructure/Services/InvoiceService.cs
++++ b/Regalis.Infrastructure/Services/InvoiceService.cs
+@@ -109,6 +109,8 @@
+ 		extras = extras with { Parties = await Regalis.Infrastructure.Services.InvoicePdfLayout.InvoicePdfPartiesLoader.LoadAsync(db, settings, invoice, ct) };
+ 		// invoice-pdf-gst-details kit: default SAC code, invoice terms for quotation invoices, payment mode and reference.
+ 		extras = extras with { GstDetails = await Regalis.Infrastructure.Services.InvoicePdfLayout.InvoicePdfGstDetailsLoader.LoadAsync(db, settings, invoice, ct) };
++		// invoice-pdf-more-details kit: bank account type, customer state, line units and quotation periods, centre address.
++		extras = extras with { MoreDetails = await Regalis.Infrastructure.Services.InvoicePdfLayout.InvoicePdfMoreDetailsLoader.LoadAsync(db, settings, invoice, ct) };
+ 		return InvoicePdfGenerator.Generate(invoice, extras);
+ 	}
+ 
+--- a/Regalis.Infrastructure/Reporting/InvoicePdfGenerator.cs
++++ b/Regalis.Infrastructure/Reporting/InvoicePdfGenerator.cs
+@@ -91,7 +91,7 @@
+ 							Stamp(e, invoice.Status);
+ 						});
+ 					});
+-					header.Item().PaddingTop(10f).Row((RowDescriptor row) =>
++					header.Item().PaddingTop(6f).Row((RowDescriptor row) =>
+ 					{
+ 						row.RelativeItem().AlignMiddle().LineHorizontal(1f)
+ 							.LineColor("#D9DEE3");
+@@ -102,9 +102,9 @@
+ 							.LineColor("#D9DEE3");
+ 					});
+ 				});
+-				page.Content().PaddingTop(14f).Column((ColumnDescriptor column) =>
++				page.Content().PaddingTop(8f).Column((ColumnDescriptor column) =>
+ 				{
+-					column.Spacing(14f);
++					column.Spacing(9f);
+ 					column.Item().Row((RowDescriptor row) =>
+ 					{
+ 						row.RelativeItem().PaddingRight(16f).Column((ColumnDescriptor billTo) =>
+@@ -127,6 +127,15 @@
+ 							{
+ 								billTo.Item().Text(billToAddress);
+ 							}
++							// invoice-pdf-more-details kit: the customer's GST state, from the GSTIN, else the profile state.
++							if (!string.IsNullOrWhiteSpace(extras.MoreDetails?.BillToState))
++							{
++								billTo.Item().Text((TextDescriptor stateText) =>
++								{
++									stateText.Span("State: ").FontColor("#6B7280");
++									stateText.Span(extras.MoreDetails.BillToState);
++								});
++							}
+ 							string text = string.Join("  |  ", new string[2] { invoice.CustomerMobile, invoice.CustomerEmail }.Where((string v) => !string.IsNullOrWhiteSpace(v)));
+ 							if (text.Length > 0)
+ 							{
+@@ -144,11 +153,13 @@
+ 							InvoicePdfShipTo shipTo = extras.Parties?.ShipTo;
+ 							if (shipTo != null)
+ 							{
+-								billTo.Item().PaddingTop(8f).Text("Ship To").FontSize(9.5f);
++								billTo.Item().PaddingTop(6f).Text("Ship To").FontSize(9.5f);
+ 								billTo.Item().Text(shipTo.CentreName).Bold().FontSize(10.5f);
+-								if (!string.IsNullOrWhiteSpace(shipTo.Address))
++								// invoice-pdf-more-details kit: the centre's own address, in the header's format, when it has one.
++								string shipToAddress = extras.MoreDetails?.ShipToAddress ?? shipTo.Address;
++								if (!string.IsNullOrWhiteSpace(shipToAddress))
+ 								{
+-									billTo.Item().Text(shipTo.Address);
++									billTo.Item().Text(shipToAddress);
+ 								}
+ 								if (!string.IsNullOrWhiteSpace(shipTo.For))
+ 								{
+@@ -231,6 +242,9 @@
+ 						foreach (InvoiceLine item in lines)
+ 						{
+ 							var (title, detail) = SplitDescription(item.Description);
++							// invoice-pdf-more-details kit: unit under the quantity, service period under the item.
++							InvoicePdfLineDetail lineDetail = null;
++							extras.MoreDetails?.Lines.TryGetValue(item.LineNumber, out lineDetail);
+ 							((IContainer)table.Cell()).Element((Func<IContainer, IContainer>)Body, "Body", "Generate", "C:\\Users\\Administrator\\Downloads\\Regalis-live\\backend\\src\\Regalis.Infrastructure\\Reporting\\InvoicePdfGenerator.cs", 202).AlignCenter().Text(item.LineNumber.ToString());
+ 							((IContainer)table.Cell()).Element((Func<IContainer, IContainer>)Body, "Body", "Generate", "C:\\Users\\Administrator\\Downloads\\Regalis-live\\backend\\src\\Regalis.Infrastructure\\Reporting\\InvoicePdfGenerator.cs", 203).Column((ColumnDescriptor d) =>
+ 							{
+@@ -240,9 +254,23 @@
+ 									d.Item().Text(detail).FontSize(8f)
+ 										.FontColor("#6B7280");
+ 								}
++								if (!string.IsNullOrWhiteSpace(lineDetail?.Period))
++								{
++									d.Item().Text(lineDetail.Period).FontSize(8f)
++										.FontColor("#6B7280");
++								}
+ 							});
+ 							((IContainer)table.Cell()).Element((Func<IContainer, IContainer>)Body, "Body", "Generate", "C:\\Users\\Administrator\\Downloads\\Regalis-live\\backend\\src\\Regalis.Infrastructure\\Reporting\\InvoicePdfGenerator.cs", 211).AlignRight().Text(string.IsNullOrWhiteSpace(item.HsnSacCode) ? defaultSac : item.HsnSacCode);
+-							((IContainer)table.Cell()).Element((Func<IContainer, IContainer>)Body, "Body", "Generate", "C:\\Users\\Administrator\\Downloads\\Regalis-live\\backend\\src\\Regalis.Infrastructure\\Reporting\\InvoicePdfGenerator.cs", 212).AlignRight().Text($"{item.Quantity:0.##}");
++							((IContainer)table.Cell()).Element((Func<IContainer, IContainer>)Body, "Body", "Generate", "C:\\Users\\Administrator\\Downloads\\Regalis-live\\backend\\src\\Regalis.Infrastructure\\Reporting\\InvoicePdfGenerator.cs", 212).AlignRight().Column((ColumnDescriptor q) =>
++							{
++								q.Item().AlignRight().Text($"{item.Quantity:0.##}");
++								if (!string.IsNullOrWhiteSpace(lineDetail?.Unit))
++								{
++									q.Item().AlignRight().Text(lineDetail.Unit)
++										.FontSize(7.5f)
++										.FontColor("#6B7280");
++								}
++							});
+ 							((IContainer)table.Cell()).Element((Func<IContainer, IContainer>)Body, "Body", "Generate", "C:\\Users\\Administrator\\Downloads\\Regalis-live\\backend\\src\\Regalis.Infrastructure\\Reporting\\InvoicePdfGenerator.cs", 213).AlignRight().Text($"{item.UnitPrice:N2}");
+ 							if (igst)
+ 							{
+@@ -261,7 +289,32 @@
+ 					{
+ 						IContainer container2 = row.RelativeItem().PaddingRight(16f).PaddingTop(4f);
+ 						string? text = ((!string.IsNullOrWhiteSpace(invoice.Notes)) ? invoice.Notes : ((invoice.Status == InvoiceStatus.Paid) ? "Thank you for the payment." : "Thank you for your business."));
+-						container2.Text(text);
++						// invoice-pdf-more-details kit: the bank details sit under the note, beside the totals.
++						container2.Column((ColumnDescriptor left) =>
++						{
++							left.Item().Text(text);
++							if (!string.IsNullOrWhiteSpace(extras.BankAccountNumber))
++							{
++								left.Item().PaddingTop(8f).Column((ColumnDescriptor bank) =>
++								{
++									bank.Spacing(2f);
++									bank.Item().Text("BANK DETAILS").SemiBold();
++									if (!string.IsNullOrWhiteSpace(extras.BankAccountName))
++									{
++										bank.Item().Text(extras.BankAccountName).FontSize(8.5f);
++									}
++									bank.Item().Text((string.IsNullOrWhiteSpace(extras.MoreDetails?.BankAccountType) ? "Account No: " : (extras.MoreDetails.BankAccountType.Trim() + " Account No: ")) + extras.BankAccountNumber).FontSize(8.5f);
++									if (!string.IsNullOrWhiteSpace(extras.BankIfsc))
++									{
++										bank.Item().Text("IFSC Code: " + extras.BankIfsc).FontSize(8.5f);
++									}
++									if (!string.IsNullOrWhiteSpace(extras.BankBranch))
++									{
++										bank.Item().Text("Branch: " + extras.BankBranch).FontSize(8.5f);
++									}
++								});
++							}
++						});
+ 						row.ConstantItem(250f).Column((ColumnDescriptor totals) =>
+ 						{
+ 							Total(totals, "Sub Total", Money(invoice.SubTotal));
+@@ -329,34 +382,10 @@
+ 							});
+ 						});
+ 					});
+-					if (!string.IsNullOrWhiteSpace(extras.BankAccountNumber))
+-					{
+-						column.Item().PaddingTop(4f).Column((ColumnDescriptor bank) =>
+-						{
+-							bank.Spacing(4f);
+-							bank.Item().Text((TextDescriptor text) =>
+-							{
+-								text.Span("BANK DETAILS").SemiBold();
+-								if (!string.IsNullOrWhiteSpace(extras.BankAccountName))
+-								{
+-									text.Span("   |   " + extras.BankAccountName);
+-								}
+-							});
+-							List<string> list = new List<string> { "Account No: " + extras.BankAccountNumber };
+-							if (!string.IsNullOrWhiteSpace(extras.BankIfsc))
+-							{
+-								list.Add("IFSC Code: " + extras.BankIfsc);
+-							}
+-							if (!string.IsNullOrWhiteSpace(extras.BankBranch))
+-							{
+-								list.Add("Branch: " + extras.BankBranch);
+-							}
+-							bank.Item().Text(string.Join("    |    ", list)).FontSize(8.5f);
+-						});
+-					}
++					// invoice-pdf-more-details kit: the bank details moved to the left column beside the totals.
+ 					if (!string.IsNullOrWhiteSpace(terms))
+ 					{
+-						column.Item().PaddingTop(10f).Column((ColumnDescriptor t) =>
++						column.Item().PaddingTop(6f).Column((ColumnDescriptor t) =>
+ 						{
+ 							t.Item().Text("Terms & Conditions").FontSize(9.5f);
+ 							t.Item().PaddingTop(3f).Text(terms)
+@@ -365,7 +394,7 @@
+ 						});
+ 					}
+ 					// invoice-pdf-layout kit: the signature row now follows the terms.
+-					column.Item().PaddingTop(18f).ShowEntire()
++					column.Item().PaddingTop(10f).ShowEntire()
+ 						.Row((RowDescriptor row) =>
+ 						{
+ 							Signature(row, "Authorized Signature", invoice.CompanyName);
+@@ -403,23 +432,23 @@
+ 		}).GeneratePdf();
+ 		static IContainer Body(IContainer c)
+ 		{
+-			return c.Border(0.75f).BorderColor("#D9DEE3").PaddingVertical(8f)
++			return c.Border(0.75f).BorderColor("#D9DEE3").PaddingVertical(6f)
+ 				.PaddingHorizontal(6f);
+ 		}
+ 		static void Fact(TableDescriptor facts, string label, string value)
+ 		{
+ 			facts.Cell().Background("#EAF4FB").Border(0.75f)
+ 				.BorderColor("#D9DEE3")
+-				.Padding(6f)
++				.Padding(5f)
+ 				.Text(label);
+ 			facts.Cell().Border(0.75f).BorderColor("#D9DEE3")
+-				.Padding(6f)
++				.Padding(5f)
+ 				.Text(value);
+ 		}
+ 		static IContainer Head(IContainer c)
+ 		{
+ 			return c.Background("#EAF4FB").Border(0.75f).BorderColor("#D9DEE3")
+-				.PaddingVertical(7f)
++				.PaddingVertical(5f)
+ 				.PaddingHorizontal(6f)
+ 				.DefaultTextStyle((TextStyle s) => s.FontSize(8.5f));
+ 		}
+@@ -428,7 +457,7 @@
+ 			row.RelativeItem().Column((ColumnDescriptor s) =>
+ 			{
+ 				s.Item().Text(label).FontSize(10f);
+-				s.Item().PaddingTop(26f).LineHorizontal(1f)
++				s.Item().PaddingTop(20f).LineHorizontal(1f)
+ 					.LineColor("#1F2328");
+ 				if (under != null)
+ 				{

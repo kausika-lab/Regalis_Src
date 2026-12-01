@@ -1,4 +1,4 @@
-import{l as h,r as t,j as e,g as n,a3 as u,a8 as WS,y as WT,a9 as PAY,R as UP,m as UIS}from"./index-DI5X4c9f.js";
+import{l as h,r as t,j as e,g as n,a3 as u,a8 as WS,y as WT,a9 as PAY,R as UP,m as UIS,D as RGun,E as RGhttp}from"./index-DI5X4c9f.js";
 import{b as BK}from"./bookings-DrKATIWm.js";
 import{d as x}from"./reports-CNtuzowc.js";
 import{C as o}from"./Card-CNXipofE.js";
@@ -76,29 +76,45 @@ function Stat({card:c}){
     :e.jsx("div",{className:"stat-card stat-card--flat",children:body})
 }
 
-function Avail({rows:r}){
-  if(r.length===0)return e.jsx("p",{className:"stat-card__hint",style:{margin:0},children:"No workspaces are set up yet."});
-  return e.jsx("div",{className:"avail",children:r.map(w=>{
-    /* total===null is a type with no seat cap: there is nothing to divide by,
-       so it reports how many are live, keeps the name as the API spells it and
-       carries no occupancy bar. */
-    const uncapped=w.total===null;
-    const pct=!uncapped&&w.total>0?Math.round(w.occupied/w.total*100):0;
-    return e.jsxs("div",{className:"avail__row",children:[
-      e.jsxs("div",{className:"avail__head",children:[
-        e.jsx("span",{className:"avail__name",children:uncapped?w.name:plural(w.name)}),
-        e.jsx("span",{className:"avail__count",children:uncapped?(w.booked>0?`${w.active} active · ${w.booked} booked today`:`${w.active} active`):`${w.occupied} / ${w.total} occupied today`})
-      ]}),
-      uncapped?null:e.jsx("div",{className:"avail__bar",children:e.jsx("span",{className:"avail__fill",style:{width:`${pct}%`}})})
-    ]},w.name)
-  })})
+/* expiring-bookings kit (1 Dec 2026): "Expiring Bookings" replaces "Workspace Availability".
+   The server (GET /dashboard/expiring-bookings) picks the rows: monthly Desk / Cabin bookings and Virtual
+   Office terms whose last day is today .. today + window (IST), soonest first, with days left and a level.
+   Window and badge thresholds are server settings (Dashboard.ExpiringBookings*: 30, 7, 2 days);
+   EXPIRING_DAYS = null keeps the server's window. EXPIRING_ROWS is how many rows the card shows. */
+const EXPIRING_ROWS=6,EXPIRING_DAYS=null;
+const EXPDAY=new Intl.DateTimeFormat("en-IN",{timeZone:"UTC",day:"2-digit",month:"short",year:"numeric"});
+function expiryDay(d){const[y,m,x]=String(d??"").slice(0,10).split("-").map(Number);return y?EXPDAY.format(new Date(Date.UTC(y,m-1,x))):""}
+function expiryBadge(daysLeft,level){
+  const n=Number(daysLeft)||0;
+  return{label:n<=0?"Ends today":n===1?"1 day left":`${n} days left`,tone:level==="danger"?"danger":level==="warning"?"warning":"neutral"}
+}
+function expiryLink(r){return r.kind==="Booking"?`/admin/bookings?booking=${r.id}`:"/admin/passes/monthly"}
+function Expiring({data:d}){
+  if(d.error)return e.jsx("p",{className:"stat-card__hint",style:{margin:0},children:"Expiring bookings could not be loaded."});
+  const rows=d.items??[];
+  if(rows.length===0)return e.jsx(p,{title:`No bookings expire in the next ${d.windowDays??30} days`,description:"Monthly desk and cabin bookings and Virtual Office terms appear here as their end date nears."});
+  return e.jsxs(e.Fragment,{children:[
+    e.jsx("div",{className:"booking-list","data-testid":"expiring-list",children:rows.map(r=>{
+      const b=expiryBadge(r.daysLeft,r.level);
+      return e.jsxs(n,{to:expiryLink(r),className:"booking-row","data-testid":"expiring-row",children:[
+        e.jsxs("div",{style:{minWidth:0},children:[
+          e.jsx("div",{className:"booking-row__who",children:r.customerName}),
+          e.jsx("div",{className:"booking-row__what",children:[r.reference,r.workspaceTypeName,r.spaceName].filter(Boolean).join(" · ")}),
+          e.jsx("div",{className:"booking-row__what",children:`Starts ${expiryDay(r.startDate)} · Expires ${expiryDay(r.expiryDate)}`})
+        ]}),
+        e.jsx("span",{className:`badge badge--${b.tone}`,style:{flexShrink:0,whiteSpace:"nowrap"},"data-level":r.level,children:b.label})
+      ]},`${r.kind}-${r.id}`)
+    })}),
+    d.totalCount>rows.length&&e.jsx("p",{className:"stat-card__hint",style:{margin:"var(--space-3) 0 0"},children:`Showing ${rows.length} of ${d.totalCount} expiring in the next ${d.windowDays} days`})
+  ]})
 }
 
 function _(){
   const{user:l,roles:c}=h();
   const[r,m]=t.useState(null);
   const[today,setToday]=t.useState(null);
-  const[avail,setAvail]=t.useState(null);
+  const[expiring,setExpiring]=t.useState(null);
+  const canSeeTerms=[UP("BOOKING.VIEW"),UP("PASS.VIEW")].some(Boolean);
   const[total,setTotal]=t.useState(null);
   const canSeePayments=UP("PAYMENT.VIEW");
 
@@ -139,14 +155,22 @@ function _(){
        midnight still counts for today. */
     const k=ISTD(new Date()),
       y=ISTD(new Date(Date.now()-864e5));
-    Promise.all([BK.list({page:1,pageSize:200,from:y,to:k,locationId:loc??void 0}),WS.list({page:1,pageSize:200}),WT.list()]).then(([bres,wres,types])=>{
+    /* expiring-bookings kit: the availability card is gone, so only the bookings are fetched here. */
+    BK.list({page:1,pageSize:200,from:y,to:k,locationId:loc??void 0}).then(bres=>{
       if(dead)return;
-      const bookings=bres?.items??(Array.isArray(bres)?bres:[]),
-        rows=(wres?.items??(Array.isArray(wres)?wres:[])).filter(w=>loc==null||w.locationId==null||w.locationId===loc),
-        tl=Array.isArray(types)?types:types?.items??[];
-      setToday(bookings.filter(b=>ISTD(b.startUtc)===k).sort((a,b)=>toUtc(a.startUtc)-toUtc(b.startUtc)));
-      setAvail(CALC({bookings:bookings,workspaces:rows,types:tl,today:k}))
-    }).catch(()=>{if(!dead){setToday([]);setAvail([])}});
+      const bookings=bres?.items??(Array.isArray(bres)?bres:[]);
+      setToday(bookings.filter(b=>ISTD(b.startUtc)===k).sort((a,b)=>toUtc(a.startUtc)-toUtc(b.startUtc)))
+    }).catch(()=>{if(!dead)setToday([])});
+    return()=>{dead=!0}
+  },[loc]);
+
+  /* expiring-bookings kit: the Expiring Bookings card, for the location picked in the top bar. */
+  t.useEffect(()=>{
+    let dead=!1;
+    setExpiring(null);
+    RGun(RGhttp.get("/dashboard/expiring-bookings",{params:{locationId:loc??void 0,take:EXPIRING_ROWS,days:EXPIRING_DAYS??void 0}}))
+      .then(v=>{dead||setExpiring(v??{items:[],totalCount:0})})
+      .catch(()=>{dead||setExpiring({error:!0})});
     return()=>{dead=!0}
   },[loc]);
 
@@ -169,9 +193,10 @@ function _(){
             ]}),
             e.jsxs("div",{className:"booking-row__when",children:[HM(b.startUtc)," – ",HM(b.endUtc)]})
           ]},b.bookingId))})}),
-      e.jsx(o,{title:"Workspace Availability",
-        children:avail===null?e.jsx("p",{className:"stat-card__hint",style:{margin:0},children:"Loading…"})
-          :e.jsx(Avail,{rows:avail})})
+      e.jsx(o,{title:"Expiring Bookings",actions:e.jsx(n,{to:"/admin/bookings",className:"dash-link",children:"View All"}),
+        children:!canSeeTerms?e.jsx("p",{className:"stat-card__hint",style:{margin:0},children:"Your role cannot view bookings or passes."})
+          :expiring===null?e.jsx("p",{className:"stat-card__hint",style:{margin:0},children:"Loading…"})
+          :e.jsx(Expiring,{data:expiring})})
     ]})
   ]})
 }

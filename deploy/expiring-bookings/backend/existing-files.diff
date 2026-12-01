@@ -1,0 +1,11 @@
+--- a/src/Regalis.Infrastructure/Regalis.Infrastructure/DependencyInjection.cs (as decompiled from local-dev api, with the earlier kits)
++++ b/src/Regalis.Infrastructure/Regalis.Infrastructure/DependencyInjection.cs
+@@ -158,6 +158,8 @@
+ 		services.AddSingleton<IReportMailer, ReportMailer>();
+ 		services.AddHostedService<ReportWorker>();
+ 		services.AddScoped<IDashboardService, DashboardService>();
++		// expiring-bookings kit: the admin dashboard's Expiring Bookings card.
++		services.AddScoped<IExpiringBookingsService, ExpiringBookingsService>();
+ 		services.AddScoped<IAuditService, AuditService>();
+ 		services.AddScoped<IProfileService, ProfileService>();
+ 		services.AddScoped<IProfileEmailService, ProfileEmailService>();

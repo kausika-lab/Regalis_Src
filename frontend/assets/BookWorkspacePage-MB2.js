@@ -186,7 +186,7 @@ function termEnd(iso, months) {
   const same = Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), Math.min(D, last));
   return new Date(same - 864e5).toISOString().slice(0, 10);
 }
-const TAKEN_LABEL = { Booked: "Booked", Blocked: "Not available", NoMonthlyPrice: "No monthly price" };
+const TAKEN_LABEL = { Booked: "Booked", Blocked: "Booked" /* always-booked-cabin kit */, NoMonthlyPrice: "No monthly price" };
 function parseUtc(v) {
   return v instanceof Date
     ? v

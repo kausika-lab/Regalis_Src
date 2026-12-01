@@ -1,0 +1,211 @@
+# invoice-pdf-layout: edits to EXISTING server source files (apply by hand; the server source has drifted,
+# so match on the context lines, not the line numbers). Decompiled baseline: the Dev API DLLs of
+# 1 Dec 2026 07:34 (they carry every earlier kit, including expiring-bookings). The decompiler writes
+# .Element(e => ..., "e => ...", "Generate", "<path>", <line>) for the plain .Element(e => ...) calls in
+# the real source; in the hunks below match on the surrounding lines.
+# New files (copy as is):
+#   Regalis.Infrastructure/Reporting/InvoicePdfParties.cs
+#   Regalis.Infrastructure/Services/InvoicePdfLayout/InvoicePdfPartiesLoader.cs
+# Files changed: InvoicePdfExtras.cs (1 line), InvoiceService.cs (2 lines), InvoicePdfGenerator.cs (header row,
+# Bill To address + Ship To, signature row moved after the terms, LogoWidth helper).
+
+--- a/Regalis.Infrastructure/Reporting/InvoicePdfExtras.cs
++++ b/Regalis.Infrastructure/Reporting/InvoicePdfExtras.cs
+@@ -3,4 +3,4 @@
+ /// <summary>What the tax invoice prints besides the invoice row itself: the logo and the
+ /// company-level details (place of supply, bank strip, default terms) read from settings
+ /// when the PDF is made.</summary>
+-public sealed record InvoicePdfExtras(byte[]? Logo = null, string? PlaceOfSupply = null, string? BankAccountName = null, string? BankAccountNumber = null, string? BankIfsc = null, string? BankBranch = null, string? DefaultTerms = null);
++public sealed record InvoicePdfExtras(byte[]? Logo = null, string? PlaceOfSupply = null, string? BankAccountName = null, string? BankAccountNumber = null, string? BankIfsc = null, string? BankBranch = null, string? DefaultTerms = null, InvoicePdfParties? Parties = null);
+--- a/Regalis.Infrastructure/Services/InvoiceService.cs
++++ b/Regalis.Infrastructure/Services/InvoiceService.cs
+@@ -105,6 +105,8 @@
+ 				extras = extras with { PlaceOfSupply = name + " (" + supply.PlaceOfSupplyStateCode + ")" };
+ 			}
+ 		}
++		// invoice-pdf-layout kit: header company block, Bill To address fallback and Ship To.
++		extras = extras with { Parties = await Regalis.Infrastructure.Services.InvoicePdfLayout.InvoicePdfPartiesLoader.LoadAsync(db, settings, invoice, ct) };
+ 		return InvoicePdfGenerator.Generate(invoice, extras);
+ 	}
+ 
+--- a/Regalis.Infrastructure/Reporting/InvoicePdfGenerator.cs
++++ b/Regalis.Infrastructure/Reporting/InvoicePdfGenerator.cs
+@@ -56,42 +56,38 @@
+ 				page.DefaultTextStyle((TextStyle style) => style.FontSize(9f).FontColor("#1F2328"));
+ 				page.Header().Column((ColumnDescriptor header) =>
+ 				{
++					// invoice-pdf-layout kit: logo | company block (left-aligned beside the logo) | status stamp.
++					InvoicePdfCompanyBlock company = extras.Parties?.Company ?? new InvoicePdfCompanyBlock(invoice.CompanyName, invoice.CompanyAddress, invoice.CompanyGstin, null);
+ 					header.Item().Row((RowDescriptor row) =>
+ 					{
+-						row.RelativeItem(1.1f).AlignLeft().AlignMiddle()
+-							.Element((IContainer e) =>
++						byte[] logo = extras.Logo;
++						if (logo != null && logo.Length > 0)
++						{
++							row.ConstantItem(LogoWidth(logo)).AlignLeft().AlignMiddle().Height(68f).Image(logo).FitArea();
++							row.ConstantItem(14f);
++						}
++						row.RelativeItem().AlignMiddle().Column((ColumnDescriptor block) =>
++						{
++							block.Spacing(1.5f);
++							block.Item().Text(company.Name).Bold().FontSize(12f);
++							if (!string.IsNullOrWhiteSpace(company.Address))
+ 							{
+-								byte[] logo = extras.Logo;
+-								if (logo != null && logo.Length > 0)
+-								{
+-									e.Height(68f).Image(extras.Logo).FitArea();
+-								}
+-								else
+-								{
+-									e.Text(invoice.CompanyName).Bold().FontSize(16f);
+-								}
+-							}, "e =>\r\n                        {\r\n                            if (extras.Logo is { Length: > 0 })\r\n                            {\r\n                                e.Height(68).Image(extras.Logo).FitArea();\r\n                            }\r\n                            else\r\n                            {\r\n                                e.Text(invoice.CompanyName).Bold().FontSize(16);\r\n                            }\r\n                        }", "Generate", "C:\\Users\\Administrator\\Downloads\\Regalis-live\\backend\\src\\Regalis.Infrastructure\\Reporting\\InvoicePdfGenerator.cs", 66);
+-						row.RelativeItem(0.8f).AlignCenter().AlignMiddle()
+-							.Element((IContainer e) =>
+-							{
+-								Stamp(e, invoice.Status);
+-							}, "e => Stamp(e, invoice.Status)", "Generate", "C:\\Users\\Administrator\\Downloads\\Regalis-live\\backend\\src\\Regalis.Infrastructure\\Reporting\\InvoicePdfGenerator.cs", 77);
+-						row.RelativeItem(1.3f).AlignRight().Column((ColumnDescriptor company) =>
+-						{
+-							company.Item().AlignRight().Text(invoice.CompanyName)
+-								.Bold()
+-								.FontSize(10.5f);
+-							if (!string.IsNullOrWhiteSpace(invoice.CompanyAddress))
++								block.Item().Text(company.Address).FontSize(8.5f);
++							}
++							if (!string.IsNullOrWhiteSpace(company.Gstin))
+ 							{
+-								company.Item().AlignRight().Text(invoice.CompanyAddress)
+-									.FontSize(8.5f);
++								block.Item().Text("GSTIN " + company.Gstin).FontSize(8.5f);
+ 							}
+-							if (!string.IsNullOrWhiteSpace(invoice.CompanyGstin))
++							if (!string.IsNullOrWhiteSpace(company.ContactLine))
+ 							{
+-								company.Item().AlignRight().Text("GSTIN " + invoice.CompanyGstin)
+-									.FontSize(8.5f);
++								block.Item().Text(company.ContactLine).FontSize(8.5f).FontColor("#6B7280");
+ 							}
+ 						});
++						row.ConstantItem(16f);
++						row.AutoItem().AlignMiddle().Element((IContainer e) =>
++						{
++							Stamp(e, invoice.Status);
++						});
+ 					});
+ 					header.Item().PaddingTop(10f).Row((RowDescriptor row) =>
+ 					{
+@@ -124,9 +120,10 @@
+ 								billTo.Item().Text(invoice.CustomerName).Bold()
+ 									.FontSize(10.5f);
+ 							}
+-							if (!string.IsNullOrWhiteSpace(invoice.BillingAddress))
++							string billToAddress = (extras.Parties != null) ? extras.Parties.BillToAddress : invoice.BillingAddress;
++							if (!string.IsNullOrWhiteSpace(billToAddress))
+ 							{
+-								billTo.Item().Text(invoice.BillingAddress);
++								billTo.Item().Text(billToAddress);
+ 							}
+ 							string text = string.Join("  |  ", new string[2] { invoice.CustomerMobile, invoice.CustomerEmail }.Where((string v) => !string.IsNullOrWhiteSpace(v)));
+ 							if (text.Length > 0)
+@@ -141,6 +138,25 @@
+ 									textDescriptor.Span(invoice.CustomerGstin).SemiBold();
+ 								});
+ 							}
++							// invoice-pdf-layout kit: Ship To, the centre where the customer booked.
++							InvoicePdfShipTo shipTo = extras.Parties?.ShipTo;
++							if (shipTo != null)
++							{
++								billTo.Item().PaddingTop(8f).Text("Ship To").FontSize(9.5f);
++								billTo.Item().Text(shipTo.CentreName).Bold().FontSize(10.5f);
++								if (!string.IsNullOrWhiteSpace(shipTo.Address))
++								{
++									billTo.Item().Text(shipTo.Address);
++								}
++								if (!string.IsNullOrWhiteSpace(shipTo.For))
++								{
++									billTo.Item().Text(shipTo.For);
++								}
++								foreach (string detailLine in shipTo.Details)
++								{
++									billTo.Item().Text(detailLine).FontColor("#6B7280");
++								}
++							}
+ 						});
+ 						row.ConstantItem(230f).Table((TableDescriptor facts) =>
+ 						{
+@@ -329,14 +345,6 @@
+ 							bank.Item().Text(string.Join("    |    ", list)).FontSize(8.5f);
+ 						});
+ 					}
+-					column.Item().PaddingTop(18f).ShowEntire()
+-						.Row((RowDescriptor row) =>
+-						{
+-							Signature(row, "Authorized Signature", invoice.CompanyName);
+-							row.ConstantItem(36f);
+-							Signature(row, "Receiver Signature", null);
+-							row.RelativeItem(0.6f);
+-						});
+ 					if (!string.IsNullOrWhiteSpace(terms))
+ 					{
+ 						column.Item().PaddingTop(10f).Column((ColumnDescriptor t) =>
+@@ -347,6 +355,15 @@
+ 								.FontColor("#6B7280");
+ 						});
+ 					}
++					// invoice-pdf-layout kit: the signature row now follows the terms.
++					column.Item().PaddingTop(18f).ShowEntire()
++						.Row((RowDescriptor row) =>
++						{
++							Signature(row, "Authorized Signature", invoice.CompanyName);
++							row.ConstantItem(36f);
++							Signature(row, "Receiver Signature", null);
++							row.RelativeItem(0.6f);
++						});
+ 				});
+ 				page.Background().AlignCenter().AlignMiddle()
+ 					.Unconstrained()
+@@ -436,6 +453,41 @@
+ 		}
+ 	}
+ 
++	/// <summary>invoice-pdf-layout kit: width of the 68 pt high logo, from the image's own proportions.</summary>
++	private static float LogoWidth(byte[] logo)
++	{
++		int width = 0;
++		int height = 0;
++		if (logo.Length > 24 && logo[0] == 0x89 && logo[1] == 0x50 && logo[2] == 0x4E && logo[3] == 0x47)
++		{
++			// PNG: IHDR width and height, big-endian, at bytes 16 and 20.
++			width = (logo[16] << 24) | (logo[17] << 16) | (logo[18] << 8) | logo[19];
++			height = (logo[20] << 24) | (logo[21] << 16) | (logo[22] << 8) | logo[23];
++		}
++		else if (logo.Length > 4 && logo[0] == 0xFF && logo[1] == 0xD8)
++		{
++			// JPEG: the first SOFn segment carries height then width.
++			int i = 2;
++			while (i + 9 < logo.Length && logo[i] == 0xFF)
++			{
++				byte marker = logo[i + 1];
++				int length = (logo[i + 2] << 8) | logo[i + 3];
++				if (marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC)
++				{
++					height = (logo[i + 5] << 8) | logo[i + 6];
++					width = (logo[i + 7] << 8) | logo[i + 8];
++					break;
++				}
++				i += 2 + length;
++			}
++		}
++		if (width > 0 && height > 0)
++		{
++			return Math.Min(200f, 68f * width / height);
++		}
++		return 68f;
++	}
++
+ 	private static string Money(decimal amount)
+ 	{
+ 		return $"{amount:N2}";

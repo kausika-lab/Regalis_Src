@@ -1,0 +1,77 @@
+# invoice-pdf-gst-details: edits to EXISTING server source files (apply by hand; the server source has
+# drifted, so match on the context lines, not the line numbers). Baseline: the source as it is AFTER the
+# invoice-pdf-layout kit (its existing-files.diff must be applied first). Decompiled from the Dev API DLLs
+# of 1 Dec 2026 07:36. The decompiler writes .Element((Func<IContainer, IContainer>)Body, "Body", "Generate",
+# "<path>", <line>) for the plain .Element(Body) calls in the real source; in the HSN/SAC hunk change only
+# the .Text(item.HsnSacCode ?? "") part of the HSN/SAC cell.
+# New files (copy as is):
+#   Regalis.Infrastructure/Reporting/InvoicePdfGstDetails.cs
+#   Regalis.Infrastructure/Services/InvoicePdfLayout/InvoicePdfGstDetailsLoader.cs
+# Files changed: InvoicePdfExtras.cs (1 line), InvoiceService.cs (2 lines), InvoicePdfGenerator.cs (terms
+# choice, default SAC, Payment Mode / Reference facts, Reverse Charge on the place of supply line).
+
+--- a/Regalis.Infrastructure/Reporting/InvoicePdfExtras.cs
++++ b/Regalis.Infrastructure/Reporting/InvoicePdfExtras.cs
+@@ -3,4 +3,4 @@
+ /// <summary>What the tax invoice prints besides the invoice row itself: the logo and the
+ /// company-level details (place of supply, bank strip, default terms) read from settings
+ /// when the PDF is made.</summary>
+-public sealed record InvoicePdfExtras(byte[]? Logo = null, string? PlaceOfSupply = null, string? BankAccountName = null, string? BankAccountNumber = null, string? BankIfsc = null, string? BankBranch = null, string? DefaultTerms = null, InvoicePdfParties? Parties = null);
++public sealed record InvoicePdfExtras(byte[]? Logo = null, string? PlaceOfSupply = null, string? BankAccountName = null, string? BankAccountNumber = null, string? BankIfsc = null, string? BankBranch = null, string? DefaultTerms = null, InvoicePdfParties? Parties = null, InvoicePdfGstDetails? GstDetails = null);
+--- a/Regalis.Infrastructure/Services/InvoiceService.cs
++++ b/Regalis.Infrastructure/Services/InvoiceService.cs
+@@ -107,6 +107,8 @@
+ 		}
+ 		// invoice-pdf-layout kit: header company block, Bill To address fallback and Ship To.
+ 		extras = extras with { Parties = await Regalis.Infrastructure.Services.InvoicePdfLayout.InvoicePdfPartiesLoader.LoadAsync(db, settings, invoice, ct) };
++		// invoice-pdf-gst-details kit: default SAC code, invoice terms for quotation invoices, payment mode and reference.
++		extras = extras with { GstDetails = await Regalis.Infrastructure.Services.InvoicePdfLayout.InvoicePdfGstDetailsLoader.LoadAsync(db, settings, invoice, ct) };
+ 		return InvoicePdfGenerator.Generate(invoice, extras);
+ 	}
+ 
+--- a/Regalis.Infrastructure/Reporting/InvoicePdfGenerator.cs
++++ b/Regalis.Infrastructure/Reporting/InvoicePdfGenerator.cs
+@@ -45,7 +45,9 @@
+ 	{
+ 		bool igst = invoice.IgstAmount > 0m;
+ 		List<InvoiceLine> lines = invoice.Lines.OrderBy((InvoiceLine l) => l.LineNumber).ToList();
+-		string terms = (string.IsNullOrWhiteSpace(invoice.TermsAndConditions) ? extras.DefaultTerms : invoice.TermsAndConditions);
++		// invoice-pdf-gst-details kit: an invoice raised from a quotation prints the invoice terms from settings when they are set.
++		string terms = extras.GstDetails?.TermsOverride ?? (string.IsNullOrWhiteSpace(invoice.TermsAndConditions) ? extras.DefaultTerms : invoice.TermsAndConditions);
++		string defaultSac = extras.GstDetails?.DefaultSacCode ?? "";
+ 		return Document.Create((IDocumentContainer container) =>
+ 		{
+ 			container.Page((PageDescriptor page) =>
+@@ -175,12 +177,19 @@
+ 								DateTime valueOrDefault = paidUtc.GetValueOrDefault();
+ 								Fact(facts, "Paid On", IstClock.IstDateOf(valueOrDefault).ToString("dd MMM yyyy"));
+ 							}
++							// invoice-pdf-gst-details kit: how the invoice was paid (live payment records only).
++							if (!string.IsNullOrWhiteSpace(extras.GstDetails?.PaymentMode))
++							{
++								Fact(facts, "Payment Mode", extras.GstDetails.PaymentMode);
++							}
++							if (!string.IsNullOrWhiteSpace(extras.GstDetails?.PaymentReference))
++							{
++								Fact(facts, "Reference", extras.GstDetails.PaymentReference);
++							}
+ 						});
+ 					});
+-					if (!string.IsNullOrWhiteSpace(extras.PlaceOfSupply))
+-					{
+-						column.Item().Text("Place Of Supply: " + extras.PlaceOfSupply).FontSize(8.5f);
+-					}
++					// invoice-pdf-gst-details kit: reverse charge on the place of supply line.
++					column.Item().Text(string.IsNullOrWhiteSpace(extras.PlaceOfSupply) ? "Reverse Charge: No" : ("Place Of Supply: " + extras.PlaceOfSupply + "     |     Reverse Charge: No")).FontSize(8.5f);
+ 					column.Item().Table((TableDescriptor table) =>
+ 					{
+ 						table.ColumnsDefinition((TableColumnsDefinitionDescriptor c) =>
+@@ -232,7 +241,7 @@
+ 										.FontColor("#6B7280");
+ 								}
+ 							});
+-							((IContainer)table.Cell()).Element((Func<IContainer, IContainer>)Body, "Body", "Generate", "C:\\Users\\Administrator\\Downloads\\Regalis-live\\backend\\src\\Regalis.Infrastructure\\Reporting\\InvoicePdfGenerator.cs", 211).AlignRight().Text(item.HsnSacCode ?? "");
++							((IContainer)table.Cell()).Element((Func<IContainer, IContainer>)Body, "Body", "Generate", "C:\\Users\\Administrator\\Downloads\\Regalis-live\\backend\\src\\Regalis.Infrastructure\\Reporting\\InvoicePdfGenerator.cs", 211).AlignRight().Text(string.IsNullOrWhiteSpace(item.HsnSacCode) ? defaultSac : item.HsnSacCode);
+ 							((IContainer)table.Cell()).Element((Func<IContainer, IContainer>)Body, "Body", "Generate", "C:\\Users\\Administrator\\Downloads\\Regalis-live\\backend\\src\\Regalis.Infrastructure\\Reporting\\InvoicePdfGenerator.cs", 212).AlignRight().Text($"{item.Quantity:0.##}");
+ 							((IContainer)table.Cell()).Element((Func<IContainer, IContainer>)Body, "Body", "Generate", "C:\\Users\\Administrator\\Downloads\\Regalis-live\\backend\\src\\Regalis.Infrastructure\\Reporting\\InvoicePdfGenerator.cs", 213).AlignRight().Text($"{item.UnitPrice:N2}");
+ 							if (igst)

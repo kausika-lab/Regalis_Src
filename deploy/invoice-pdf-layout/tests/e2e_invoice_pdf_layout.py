@@ -32,7 +32,9 @@ IDS = [int(x) for x in os.environ.get("INVOICE_IDS", "30415,30338,20030,30389,30
 # Confirmed by the user on 1 Dec 2026 (deploy/invoice-pdf-layout/db/company-details.sql).
 EXPECT = ["Regalis WorkSpace", "GSTIN 29ABOFR7707E1ZR",
           "+91 74833 37555  |  accounts@regalis.co.in  |  regalis.co.in"]
-AMOUNT = re.compile(r"\(-\) [\d,]+\.\d\d|₹[\d,]+\.\d\d|[\d,]+\.\d\d|\d+(?:\.\d+)?%|Rupees [^\n]+")
+# "Rupees <Capital>..." is the amount in words. (invoice-pdf-gst-details: the invoice terms line
+# "All prices are in Indian Rupees (INR)." is not an amount, so "Rupees (" is not matched.)
+AMOUNT = re.compile(r"\(-\) [\d,]+\.\d\d|₹[\d,]+\.\d\d|[\d,]+\.\d\d|\d+(?:\.\d+)?%|Rupees [A-Z][^\n]+")
 
 passed = failed = 0
 

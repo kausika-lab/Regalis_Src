@@ -1,0 +1,59 @@
+# quotation-terms-default: edits to EXISTING server source files (apply by hand; the server source has drifted,
+# so match on the context lines, not the line numbers). Decompiled baseline: the Dev API DLLs of 2 Dec 07:42
+# (D:\Regalis\local-dev\api\Regalis.Infrastructure.dll). Variable names such as "quotation5" are decompiler
+# names: in the server source, use the variable that holds the new quotation inside CreateAsync's transaction.
+# New file (copy as is): Regalis.Infrastructure/Services/QuotationDefaults/QuotationTermsDefault.cs
+# No DependencyInjection.cs change: IMemoryCache is already registered (AddMemoryCache) and QuotationService
+# is resolved by the container, so the extra constructor parameter is filled automatically.
+#
+# Create: one line before the SaveChanges inside the transaction, one line after CommitAsync.
+# Update: one line before its SaveChanges, one line after it.
+
+--- a/Regalis.Infrastructure/Services/QuotationService.cs
++++ b/Regalis.Infrastructure/Services/QuotationService.cs
+@@ -9,6 +9,7 @@
+ using System.Threading.Tasks;
+ using Microsoft.EntityFrameworkCore;
+ using Microsoft.EntityFrameworkCore.Storage;
++using Microsoft.Extensions.Caching.Memory;
+ using Microsoft.Extensions.Logging;
+ using Microsoft.Extensions.Options;
+ using Regalis.Application.Abstractions;
+@@ -25,6 +26,7 @@
+ using Regalis.Infrastructure.Adapters;
+ using Regalis.Infrastructure.Persistence;
+ using Regalis.Infrastructure.Reporting;
++using Regalis.Infrastructure.Services.QuotationDefaults;
+ using Regalis.Shared;
+ using Regalis.Shared.Api;
+ 
+@@ -51,7 +53,7 @@
+ /// moment and their IP. Everything that happens to a quotation — including sends,
+ /// notes and downloads — is written to the append-only TRN_QuotationEvent timeline.
+ /// </summary>
+-public class QuotationService(RegalisDbContext db, ISettingService settings, INumberSequenceService numberSequence, ICurrentUser currentUser, IDateTimeProvider clock, IQuotationDispatcher dispatcher, IInvoiceService invoiceService, ILogger<QuotationService> logger, IOptions<StorageOptions> storageOptions, QuotationMailDispatcher quotationMail, IQuotationInvoicing quotationInvoicing) : IQuotationService
++public class QuotationService(RegalisDbContext db, ISettingService settings, INumberSequenceService numberSequence, ICurrentUser currentUser, IDateTimeProvider clock, IQuotationDispatcher dispatcher, IInvoiceService invoiceService, ILogger<QuotationService> logger, IOptions<StorageOptions> storageOptions, QuotationMailDispatcher quotationMail, IQuotationInvoicing quotationInvoicing, IMemoryCache cache) : IQuotationService
+ {
+ 	/// <summary>The customer's live details, used only while a quotation is a draft.</summary>
+ 	private sealed record QuotationContact(string Name, string Email, string? Mobile, string? Gstin, string? CompanyName, string? Address);
+@@ -341,8 +343,10 @@
+ 				db.Quotations.Add(quotation5);
+ 				AddHistory(quotation5, QuotationStatus.Draft, clock.UtcNow, null);
+ 				AddEvent(quotation5, QuotationEventType.Created, QuotationActorType.Admin, "Quotation created as a draft.", clock.UtcNow);
++				await QuotationTermsDefault.StageAsync(db, quotation5.TermsAndConditions, ct);
+ 				await db.SaveChangesAsync(ct);
+ 				await dbTransaction.CommitAsync(ct);
++				QuotationTermsDefault.Evict(cache);
+ 				quotationId = quotation5.QuotationId;
+ 			}
+ 			return quotationId;
+@@ -366,7 +370,9 @@
+ 		quotation.Lines.Clear();
+ 		await ApplyLinesAndTotalsAsync(quotation, request, ct);
+ 		AddEvent(quotation, QuotationEventType.Updated, QuotationActorType.Admin, "Draft updated.", clock.UtcNow);
++		await QuotationTermsDefault.StageAsync(db, quotation.TermsAndConditions, ct);
+ 		await db.SaveChangesAsync(ct);
++		QuotationTermsDefault.Evict(cache);
+ 		return await GetQuotationAsync(quotationId, ct);
+ 	}
+ 

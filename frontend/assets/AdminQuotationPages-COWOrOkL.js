@@ -2277,7 +2277,7 @@ function AdminQuotationFormPage() {
               }),
               e.jsx("span", {
                 className: "field__hint",
-                children: "Pre-filled from Settings; editable for this quotation.",
+                children: "Pre-filled with the terms saved on the last quotation. Edit them for this quotation; the terms you save become the default for the next new quotation.",
               }),
             ],
           }),

@@ -46,6 +46,8 @@ import { P as PageHeader } from "./PageHeader-Y96MMVry.js";
 import { u as useFieldErrors } from "./useFieldErrors-C8qSSg0h.js";
 import { b as fmtMoney, c as fmtDate } from "./formatters-DFe5xCRi.js";
 import { api as bf, ReasonModal, DropZone, pill as bfPill, useStyles as useBfStyles } from "./BillingShared-BF1.js";
+/* PW: deploy/purchase-workflow */
+import { ExpenseExtras, useExpenseExtras, saveExpenseExtras, ExpenseReportButton } from "./PurchaseWorkflow-PW1.js";
 import "./EmptyState-B4UbbVj4.js";
 import "./chevron-right-BikENMwC.js";
 
@@ -491,6 +493,7 @@ function AdminExpensesPage() {
         actions: e.jsxs(e.Fragment, {
           children: [
             canExport &&
+              e.jsx(ExpenseReportButton, {}), /* PW */
               e.jsx(Button, { variant: "outline", onClick: () => expensesApi.exportCsv(filters), children: "Export CSV" }),
             canEdit &&
               e.jsx(Button, { variant: "outline", onClick: () => setAdjusting({}), children: "Add adjustment" }),
@@ -1350,6 +1353,7 @@ function ExpenseForm({ expense, control, departments, onClose, onSaved }) {
     paidFrom: control ? String(control.paidFrom) : "1"
   });
   const [files, setFiles] = React.useState([]);
+  const extras = useExpenseExtras(expense); /* PW */
   const [rules, setRules] = React.useState(null);
   const [me, setMe] = React.useState(null);
   React.useEffect(() => {
@@ -1414,6 +1418,7 @@ function ExpenseForm({ expense, control, departments, onClose, onSaved }) {
           toast.error(errorText(error, "The expense is saved, but its department, receipts or who paid could not be saved."));
         }
       }
+      if (id) { try { await saveExpenseExtras(id, extras.value); } catch (error) { toast.error(errorText(error, "The expense is saved, but its vendor, GST or payment reference could not be saved.")); } } /* PW */
       toast.success(expense ? "Expense updated." : "Expense recorded.");
       onSaved();
     } catch (error) {
@@ -1461,6 +1466,7 @@ function ExpenseForm({ expense, control, departments, onClose, onSaved }) {
           ]
         }),
         e.jsx(Input, { label: "Description", required: true, value: form.description, hint: "What the money was spent on", error: fieldErrors.description, onChange: (ev) => set("description", ev.target.value) }),
+        e.jsx(ExpenseExtras, { extras, hasSupplier: Boolean(form.supplierId), amount: form.amount }), /* PW */
         e.jsx(Input, { label: "Remarks", required: true, value: form.remarks, hint: "Why it was needed — required on every expense", error: fieldErrors.remarks, onChange: (ev) => set("remarks", ev.target.value) }),
         e.jsxs("div", {
           className: "form-grid",

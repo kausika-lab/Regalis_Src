@@ -47,6 +47,8 @@ import { u as Y } from "./useFieldErrors-C8qSSg0h.js";
 import { c as fmtDate, b as fmtMoney, f as fmtDateTime } from "./formatters-DFe5xCRi.js";
 import { E as EmptyState } from "./EmptyState-B4UbbVj4.js";
 import "./chevron-right-BikENMwC.js";
+/* PW: deploy/purchase-workflow */
+import { PoStatusBadge, usePoBillingMap, usePoBillingDetail, PoBillingPanel, EmailPoButton, pwApi } from "./PurchaseWorkflow-PW1.js";
 
 // ── Status ──────────────────────────────────────────────────────────────────
 
@@ -642,7 +644,7 @@ function useWorkflow(onChanged) {
     const st = order.status;
     const received = order.lines.some((line) => line.receivedQuantity > 0);
     return {
-      edit: st === S.draft && perms.edit,
+      edit: (st === S.draft || st === S.pending) && perms.edit, /* PW: pending POs are editable too */
       submit: st === S.draft && requireApproval && perms.create,
       approveDraft: st === S.draft && !requireApproval && perms.approve,
       approve: st === S.pending && perms.approve,
@@ -763,6 +765,7 @@ function be() {
   }, [load]);
 
   const { actions, run, modals, perms } = useWorkflow(() => load());
+  const billingMap = usePoBillingMap(result?.items); /* PW */
   const setFilter = (key) => (event) => {
     setPage(1);
     setFilters((f) => ({ ...f, [key]: event.target.value }));
@@ -794,7 +797,7 @@ function be() {
       }
     },
     { key: "amount", header: "Amount", render: (n) => e.jsx("strong", { children: fmtMoney(n.totalAmount) }) },
-    { key: "status", header: "Status", render: (n) => e.jsx(StatusBadge, { status: n.status }) },
+    { key: "status", header: "Status", render: (n) => e.jsx(PoStatusBadge, { order: n, billing: billingMap[n.purchaseOrderId], fallback: e.jsx(StatusBadge, { status: n.status }) }) },
     { key: "by", header: "Created by", render: (n) => n.createdByName ?? "—" },
     {
       key: "actions",
@@ -924,6 +927,8 @@ function fe() {
     load();
   }, [load]);
   const { actions, run, modals } = useWorkflow((updated) => (updated ? setOrder(updated) : load()));
+  const pw = usePoBillingDetail(order); /* PW */
+  const canCreateBill = usePermission("BILL.CREATE");
   const wantsReceive = l.useRef(new URLSearchParams(window.location.search).get("receive") === "1");
   l.useEffect(() => {
     if (order && wantsReceive.current) {
@@ -972,9 +977,10 @@ function fe() {
             can.submit && e.jsx(x, { onClick: () => run.submit(order), children: "Submit for approval" }),
             (can.approve || can.approveDraft) && e.jsx(x, { onClick: () => run.approve(order), children: "Approve" }),
             can.send && e.jsx(x, { onClick: () => run.send(order), children: "Send to supplier" }),
+            e.jsx(EmailPoButton, { order, onDone: () => load() }), /* PW */
             can.receive && e.jsx(x, { onClick: () => run.receive(order), children: "Receive goods" }),
             /* BF_BILLING: a supplier bill against this PO (deploy/billing-finance) */
-            [S.approved, S.sent, S.partial, S.received].includes(order.status) && e.jsx(x, { variant: "outline", onClick: () => navigate(`/admin/billing/purchase-bills/new?po=${order.purchaseOrderId}`), children: "Create bill" }),
+            canCreateBill && [S.approved, S.sent, S.partial, S.received].includes(order.status) && !(pw.detail && pw.detail.billing.remaining <= 0) && e.jsx(x, { variant: "outline", onClick: () => navigate(`/admin/billing/purchase-bills/new?po=${order.purchaseOrderId}`), children: "Create bill" }),
             can.cancel && e.jsx(x, { variant: "ghost", onClick: () => run.cancel(order), children: "Cancel PO" })
           ]
         })
@@ -983,7 +989,7 @@ function fe() {
         className: "form-stack",
         children: [
           frozen && order.status !== S.cancelled && e.jsxs("div", { className: "po-banner", role: "note", children: [e.jsx(IconBag, { size: 18 }), e.jsxs("span", { children: [e.jsx("b", { children: "Frozen." }), " This purchase order was sent to the supplier on ", order.sentUtc ? fmtDate(order.sentUtc) : "—", ". It can only be received or cancelled."] })] }),
-          order.status === S.pending && e.jsxs("div", { className: "po-banner", role: "note", children: [e.jsx(IconBag, { size: 18 }), e.jsxs("span", { children: [e.jsx("b", { children: "Awaiting approval." }), " Submitted ", order.submittedUtc ? fmtDateTime(order.submittedUtc) : "", ". It is locked until an approver approves it or sends it back to draft."] })] }),
+          order.status === S.pending && e.jsxs("div", { className: "po-banner", role: "note", children: [e.jsx(IconBag, { size: 18 }), e.jsxs("span", { children: [e.jsx("b", { children: "Awaiting approval." }), " Submitted ", order.submittedUtc ? fmtDateTime(order.submittedUtc) : "", ". It can still be edited (it stays waiting for approval) until an approver approves it or sends it back to draft."] })] }),
           order.cancellationReason && e.jsxs("div", { className: "form-error", role: "alert", children: ["Cancelled: ", order.cancellationReason] }),
           e.jsx(Card, {
             children: e.jsxs("div", {
@@ -1008,7 +1014,7 @@ function fe() {
                 e.jsxs("div", {
                   style: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--space-3)" },
                   children: [
-                    e.jsx(C, { label: "Status", children: e.jsx(StatusBadge, { status: order.status }) }),
+                    e.jsx(C, { label: "Status", children: e.jsxs("span", { style: { display: "inline-flex", gap: 6, flexWrap: "wrap" }, children: [e.jsx(StatusBadge, { status: order.status }), pw.detail && order.status !== S.cancelled && pw.detail.billing.billingStatus !== 1 ? e.jsx(PoStatusBadge, { order, billing: pw.detail.billing, fallback: null }) : null] }) }),
                     e.jsx(C, { label: "Reference", children: order.referenceNumber ?? "—" }),
                     e.jsx(C, { label: "Expected delivery", children: order.expectedDeliveryDate ? fmtDate(order.expectedDeliveryDate) : "—" }),
                     e.jsx(C, { label: "Shipment", children: order.shipmentPreference ?? "—" }),
@@ -1061,6 +1067,7 @@ function fe() {
                       ]
                     })
                   }),
+                  pw.detail && e.jsx(PoBillingPanel, { detail: pw.detail }),
                   (order.history ?? []).length > 0 &&
                     e.jsx(Card, {
                       children: e.jsxs("div", {
@@ -1581,7 +1588,7 @@ function AdminPurchaseOrderFormPage() {
     setSaving(mode);
     let order = null;
     try {
-      order = editId ? await $.update(editId, payload) : await $.create(payload);
+      order = editId ? await pwApi.updatePo(editId, payload) : await $.create(payload);
     } catch (error) {
       const message = capture(error);
       // Map "lines[i].field" from the server back onto the rows that were sent.
@@ -1616,7 +1623,9 @@ function AdminPurchaseOrderFormPage() {
       return;
     }
     try {
-      if (mode === "submit") {
+      if (order.status === S.pending) {
+        toast.success(`${order.poNumber} saved. It is still waiting for approval.`);
+      } else if (mode === "submit") {
         order = await poApi.submit(order.purchaseOrderId);
         toast.success(`${order.poNumber} submitted for approval.`);
       } else if (mode === "approve") {
@@ -1636,7 +1645,7 @@ function AdminPurchaseOrderFormPage() {
   const err = (key) => errors[key] ?? serverErrors[key];
   if (loadError) return e.jsx(Card, { children: e.jsx(EmptyState, { title: "Could not open the form", description: loadError, action: e.jsx(x, { onClick: () => navigate(BILLING), children: "Back to purchase orders" }) }) });
   if (!ready) return e.jsx(Spinner, { center: true });
-  if (existing && existing.status !== S.draft)
+  if (existing && existing.status !== S.draft && existing.status !== S.pending)
     return e.jsx(Card, {
       children: e.jsx(EmptyState, {
         title: `${existing.poNumber} is ${PO_STATUS[existing.status]?.toLowerCase()}`,

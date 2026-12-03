@@ -18,15 +18,17 @@ import {
   api, money, fmtDate, StatCard, Tabs, Chips, SearchBox, Pager, Table, ReasonModal, DropZone, Crumbs, pill, useStyles, useLoad,
   useDebounced, amountOf, errorText, errorCode, istToday, addDays, fyOptions, currentFy, IconPlus, IconDownload, IconBack
 } from "./BillingShared-BF1.js";
+/* PW: deploy/purchase-workflow */
+import { pwApi, billPdf, receiptPdf, newPaymentKey } from "./PurchaseWorkflow-PW1.js";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 const BILL_STATUS = {
   1: ["Draft", "neutral"],
   2: ["Awaiting approval", "warning"],
-  3: ["Approved", "info"],
-  4: ["Part paid", "warning"],
-  5: ["Paid", "success"],
+  3: ["Approved · Unpaid", "info"],
+  4: ["Partially paid", "warning"],
+  5: ["Fully paid", "success"],
   6: ["Rejected", "danger"],
   7: ["On hold", "danger"],
   8: ["Cancelled", "neutral"]
@@ -62,7 +64,7 @@ const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 const PAN_MESSAGE = "A PAN is five letters, four digits and one letter — for example AABCI1234F.";
 
 const statusPill = (status, overdue, daysLate) => {
-  if (overdue) return pill(`Overdue · ${daysLate} day${daysLate === 1 ? "" : "s"}`, "danger");
+  if (overdue) return e.jsxs("span", { style: { display: "inline-flex", gap: 6, flexWrap: "wrap" }, children: [pill((BILL_STATUS[status] ?? ["—"])[0], (BILL_STATUS[status] ?? ["", "neutral"])[1]), pill(`Overdue · ${daysLate} day${daysLate === 1 ? "" : "s"}`, "danger")] }); /* PW */
   const [label, tone] = BILL_STATUS[status] ?? ["—", "neutral"];
   return pill(label, tone);
 };
@@ -188,10 +190,15 @@ export function AdminPurchaseBillFormPage() {
   const [errors, setErrors] = React.useState({});
   const [duplicate, setDuplicate] = React.useState(null);
   const [busy, setBusy] = React.useState(false);
+  const [poBilling, setPoBilling] = React.useState({}); /* PW */
+  const [poInfo, setPoInfo] = React.useState(null);
+  const [share, setShare] = React.useState("100");
 
   const applyPrefill = (p) => {
     setPoId(String(p.purchaseOrderId));
     setSupplierId(String(p.supplierId));
+    setPoInfo(p.billableValue != null ? p : null); /* PW */
+    if (p.sharePercent != null) setShare(String(p.sharePercent));
     setLocationId(String(p.locationId));
     if (p.tdsSection) setTdsSection(p.tdsSection);
     if (p.lines?.length) setLines(p.lines.map((l) => ({ description: l.description, hsnSac: l.hsnSac ?? "", quantity: String(l.quantity), rate: String(l.rate), gstRate: String(l.gstRate) })));
@@ -224,7 +231,7 @@ export function AdminPurchaseBillFormPage() {
           setDueDate(addDays(istToday(), o.defaultTermsDays));
           const def = o.locations.find((l) => l.stateCode === o.homeStateCode) ?? o.locations[0];
           if (def) setLocationId(String(def.locationId));
-          if (q.get("po")) applyPrefill(await api.get(`/purchase-bills/from-po/${q.get("po")}`));
+          if (q.get("po")) applyPrefill(await pwApi.billPrefill(q.get("po")));
           else if (q.get("supplier")) chooseSupplier(q.get("supplier"), o);
         }
       } catch (error) {
@@ -236,7 +243,7 @@ export function AdminPurchaseBillFormPage() {
   React.useEffect(() => {
     if (!supplierId) { setPos([]); return; }
     api.get("/purchase-orders", { supplierId, pageSize: 100 })
-      .then((r) => setPos((r.items ?? []).filter((p) => ![1, 5, 6].includes(p.status))))
+      .then((r) => { const list = (r.items ?? []).filter((p) => ![1, 5, 6].includes(p.status)); setPos(list); if (list.length) pwApi.poBilling(list.map((p) => p.purchaseOrderId)).then((rows) => setPoBilling(Object.fromEntries((rows ?? []).map((b) => [b.purchaseOrderId, b])))).catch(() => {}); })
       .catch(() => setPos([]));
   }, [supplierId]);
 
@@ -336,7 +343,7 @@ export function AdminPurchaseBillFormPage() {
 
   const supplierOptions = [{ value: "", label: "Choose the supplier" }, ...options.suppliers.filter((s) => s.isActive || String(s.supplierId) === supplierId)
     .map((s) => ({ value: String(s.supplierId), label: `${s.supplierName} (${s.supplierCode})` }))];
-  const poOptions = [{ value: "", label: "No purchase order" }, ...pos.map((p) => ({ value: String(p.purchaseOrderId), label: `${p.poNumber} · ${money(p.totalAmount)}` }))];
+  const poOptions = [{ value: "", label: "No purchase order" }, ...pos.filter((p) => !(poBilling[p.purchaseOrderId] && poBilling[p.purchaseOrderId].remaining <= 0) || String(p.purchaseOrderId) === poId).map((p) => ({ value: String(p.purchaseOrderId), label: `${p.poNumber} · ${money(p.totalAmount)}${poBilling[p.purchaseOrderId] ? ` · ${money(poBilling[p.purchaseOrderId].remaining)} left to bill` : ""}` }))];
   const gstOptions = options.gstRates.map((r) => ({ value: String(r), label: `${r}%` }));
   const tdsOptions = [{ value: "", label: "No TDS" }, ...options.tdsSections.map((t) => ({ value: t.section, label: `${t.section} · ${t.description} · ${t.rate}%` }))];
 
@@ -355,7 +362,7 @@ export function AdminPurchaseBillFormPage() {
           const v = ev.target.value;
           setPoId(v);
           if (v) {
-            try { applyPrefill(await api.get(`/purchase-bills/from-po/${v}`)); }
+            try { applyPrefill(await pwApi.billPrefill(v)); }
             catch (error) { toast.error(errorText(error, "Could not read that purchase order.")); setPoId(""); }
           }
         } }),
@@ -369,7 +376,13 @@ export function AdminPurchaseBillFormPage() {
         e.jsx(Select, { label: "TDS section", value: tdsSection, options: tdsOptions, disabled: Boolean(supplier && !supplier.pan),
           hint: supplier && !supplier.pan ? "Add the supplier's PAN first (Suppliers page)." : "From the supplier's record; change it if this bill is different.",
           onChange: (ev) => setTdsSection(ev.target.value) })
-      ] })
+      ] }),
+      /* PW: what this PO is worth, what is billed already, rescale the lines */
+      poInfo && poId === String(poInfo.purchaseOrderId) ? e.jsxs("div", { className: "bf-note bf-note--info", "data-testid": "pw-po-note", style: { marginTop: 12, display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end" }, children: [
+        e.jsx("span", { style: { flex: "1 1 260px" }, children: `${poInfo.poNumber} is worth ${money(poInfo.billableValue)} before TDS. ${money(poInfo.alreadyBilled)} is billed already, so ${money(poInfo.remaining)} is left to bill. The lines below are ${poInfo.sharePercent}% of the PO (discounts included); edit them or rescale. Bills can never take the PO past its value.` }),
+        e.jsx("div", { style: { width: 150 }, children: e.jsx(Input, { label: "Bill % of the PO", inputMode: "decimal", value: share, onChange: (ev) => setShare(ev.target.value) }) }),
+        e.jsx(Button, { variant: "outline", size: "sm", onClick: async () => { const n = Number(share); if (!(n > 0 && n <= 100)) { toast.error("Enter a share above 0 and up to 100."); return; } try { applyPrefill(await pwApi.billPrefill(poId, n)); } catch (error) { toast.error(errorText(error, "Could not rescale the lines.")); } }, children: "Rescale lines" })
+      ] }) : null
     ] }),
     e.jsxs("div", { className: "bf-panel", children: [
       e.jsx("h3", { className: "bf-panel__title", children: "Lines" }),
@@ -477,7 +490,8 @@ export function AdminPurchaseBillDetailPage() {
     { key: "r", header: "Reference", render: (p) => p.reference ?? "—" },
     { key: "a", header: "Paid", num: true, render: (p) => money(p.amount) },
     { key: "t", header: "TDS", num: true, render: (p) => money(p.tdsAmount) },
-    { key: "s", header: "Bank", render: (p) => (p.isReversed ? pill("Reversed", "neutral") : p.isReconciled ? pill("Reconciled", "success") : pill("Not reconciled", "warning")) }
+    { key: "s", header: "Bank", render: (p) => (p.isReversed ? pill("Reversed", "neutral") : p.isReconciled ? pill("Reconciled", "success") : pill("Not reconciled", "warning")) },
+    { key: "rc", header: "", render: (p) => e.jsx(Button, { size: "sm", variant: "ghost", onClick: () => receiptPdf(p).catch((x) => toast.error(errorText(x, "Could not download the receipt."))), children: "Receipt" }) } /* PW */
   ];
   const livePays = bill.payments.filter((p) => !p.isReversed);
   const approvedEvent = [...bill.history].reverse().find((h) => h.eventType === "Approved" || h.eventType === "Rejected");
@@ -499,6 +513,7 @@ export function AdminPurchaseBillDetailPage() {
         bill.supplierGstin ? `GSTIN ${bill.supplierGstin}` : "No supplier GSTIN", bill.billNumber].filter(Boolean).join(" · "),
       actions: e.jsxs("div", { className: "bf-head-actions", children: [
         statusPill(bill.status, bill.isOverdue, bill.daysLate),
+        e.jsx(Button, { variant: "outline", onClick: () => billPdf(bill).catch((x) => toast.error(errorText(x, "Could not download the bill PDF."))), children: "Download bill PDF" }), /* PW */
         pdf ? e.jsx(Button, { variant: "outline", onClick: () => api.open(`/purchase-bills/${id}/attachments/${pdf.attachmentId}`).catch((x) => toast.error(errorText(x, "Could not open the PDF."))), children: "Open the PDF" }) : null,
         bill.canEdit ? e.jsx(Button, { variant: "outline", onClick: () => navigate(`/admin/billing/purchase-bills/${id}/edit`), children: "Edit" }) : null,
         bill.canSubmit ? e.jsx(Button, { variant: "outline", onClick: () => act("submit", {}, "Bill submitted.").catch(() => {}), children: "Submit" }) : null,
@@ -655,6 +670,8 @@ export function NewVendorPaymentDialog({ initialSupplierId, initialBillId, onClo
   const billTotal = r2(ticked.reduce((s, b) => s + b.balance, 0));
   const advUsed = useAdvance ? (amountOf(advance) ?? 0) : 0;
   const toPay = ticked.length ? r2(allocTotal - advUsed) : (amountOf(advancePay) ?? 0);
+  /* PW: one key per intended payment; a new key as soon as what is paid changes (supplier, date, mode, account, reference, amount, bills) */
+  const paymentKey = React.useMemo(() => newPaymentKey(), [supplierId, paidOn, mode, from, reference.trim(), toPay, ticked.map((b) => `${b.purchaseBillId}:${rows[b.purchaseBillId].allocate}:${rows[b.purchaseBillId].tds ?? 0}`).join(",")]);
 
   const submit = async () => {
     const errs = {};
@@ -672,10 +689,11 @@ export function NewVendorPaymentDialog({ initialSupplierId, initialBillId, onClo
     if (useAdvance && advUsed > allocTotal) errs.advance = "The advance adjusted cannot be more than the bills being paid.";
     if (!ticked.length && !(toPay > 0)) errs.alloc = "Tick the bills this payment settles, or save it as an advance.";
     setErrors(errs);
-    if (Object.keys(errs).length) return;
+    if (Object.keys(errs).length || busy) return;
     setBusy(true);
     try {
-      const r = await api.postWithMessage("/vendor-payments", {
+      const r = await pwApi.recordPayment({
+        idempotencyKey: paymentKey,
         supplierId: Number(supplierId),
         paidOn,
         bankAccountId: petty ? null : Number(from),
@@ -711,7 +729,7 @@ export function NewVendorPaymentDialog({ initialSupplierId, initialBillId, onClo
       e.jsxs("div", { className: "bf-form-grid", children: [
         e.jsx(Select, { label: "Supplier", required: true, value: supplierId, error: errors.supplier, options: supplierOptions, onChange: (ev) => setSupplierId(ev.target.value) }),
         e.jsx(Input, { label: "Payment date", type: "date", required: true, max: istToday(), value: paidOn, error: errors.paidOn, onChange: (ev) => setPaidOn(ev.target.value) }),
-        e.jsx(Select, { label: "Pay from", required: true, value: from, error: errors.from, options: fromOptions, onChange: (ev) => setFrom(ev.target.value) }),
+        e.jsx(Select, { label: "Pay from", required: true, value: from, error: errors.from, options: fromOptions, hint: accounts.length ? undefined : "No bank account is set up yet. Add one under Bank Accounts, or choose Petty cash.", onChange: (ev) => setFrom(ev.target.value) }),
         e.jsx(Select, { label: "Mode", required: true, value: mode, disabled: petty, options: VP_MODES, onChange: (ev) => setMode(ev.target.value) }),
         !cash ? e.jsx(Input, { label: "Reference / UTR", required: true, maxLength: 60, value: reference, error: errors.reference, hint: "What the bank line will be matched on later.", onChange: (ev) => setReference(ev.target.value) }) : null
       ] }),
@@ -797,7 +815,7 @@ export function AdminVendorPaymentsPage() {
     { key: "t", header: "TDS", num: true, render: (p) => money(p.tdsAmount) },
     { key: "b", header: "Bills", render: (p) => (p.billCount ? e.jsx("span", { title: p.allocations.map((a) => `${a.supplierBillNo} ${money(a.amount)}`).join(", "), children: `${p.billCount} bill${p.billCount === 1 ? "" : "s"}` }) : pill("Advance", "info")) },
     { key: "st", header: "Bank", render: (p) => (p.isReversed ? pill("Reversed", "neutral") : p.fromPettyCash ? pill("Petty cash", "neutral") : p.isReconciled ? pill("Reconciled", "success") : pill("Waiting for the bank line", "warning")) },
-    { key: "x", header: "", render: (p) => (p.canReverse ? e.jsx(Button, { size: "sm", variant: "ghost", onClick: () => setReversing(p), children: "Reverse" }) : null) }
+    { key: "x", header: "", render: (p) => e.jsxs("div", { className: "bf-actions", children: [e.jsx(Button, { size: "sm", variant: "outline", onClick: () => receiptPdf(p).catch((x) => toast.error(errorText(x, "Could not download the receipt."))), children: "Receipt" }), p.canReverse ? e.jsx(Button, { size: "sm", variant: "ghost", onClick: () => setReversing(p), children: "Reverse" }) : null] }) }
   ];
   const supplierOptions = [{ value: "", label: "All suppliers" }, ...(options?.suppliers ?? []).map((s) => ({ value: String(s.supplierId), label: s.supplierName }))];
   const closeDialog = () => { setPaying(null); if (window.location.search) navigate("/admin/billing/vendor-payments", { replace: true }); };
@@ -965,6 +983,7 @@ export function AdminSuppliersPageBF() {
     { key: "l", header: "Location", render: (s) => s.locationName ?? "All locations" },
     { key: "o", header: "Open POs", num: true, render: (s) => s.openPurchaseOrders },
     { key: "a", header: "", render: (s) => e.jsxs("div", { className: "bf-actions", children: [
+      e.jsx(Button, { size: "sm", variant: "outline", onClick: () => navigate(`/admin/billing/suppliers/${s.supplierId}`), children: "View" }), /* PW */
       canLedger ? e.jsx(Button, { size: "sm", variant: "outline", onClick: () => navigate(`/admin/billing/ledger/supplier/${s.supplierId}`), children: "Ledger" }) : null,
       canLedger ? e.jsx(Button, { size: "sm", variant: "ghost", onClick: () => navigate(`/admin/billing/purchase-bills?supplier=${s.supplierId}`), children: "Bills" }) : null,
       canEdit ? e.jsx(Button, { size: "sm", variant: "ghost", onClick: () => setEditing(s), children: "Edit" }) : null,
@@ -1002,7 +1021,7 @@ export function AdminSuppliersPageBF() {
           catch (error) { toast.error(errorText(error, "Could not delete the supplier.")); }
         }, children: "Delete" })
       ] }),
-      children: e.jsx("p", { style: { margin: 0 }, children: "A supplier with purchase orders or bills cannot be deleted." })
+      children: e.jsx("p", { style: { margin: 0 }, children: "A supplier with purchase orders, bills or payments cannot be deleted. Open it (View) to see what it has." })
     }) : null
   ] });
 }

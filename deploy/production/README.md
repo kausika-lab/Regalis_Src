@@ -128,3 +128,44 @@ apply the same 8 migrations to `RegalisWorkSpace_UAT`, then copy `C:\RegalisBuil
 but cannot book or buy on it (view only; server rules unchanged). Files: `BookWorkspacePage-MB2.js`,
 `PassesPage-CxAkHUg-.js`, `sw.js` (`past-dates-1`). Backup:
 `C:\inetpub\wwwroot\Regalis_Prod_backup_20261125_2341_past_dates_frontend`.
+
+## 1 Dec 2026: 11 kits deployed straight to production (UAT and PRODTEST skipped, on request)
+
+Kits: PDF header email, meeting-room-slots, admin-add-customer, invoice-pdf-layout,
+invoice-pdf-gst-details, invoice-pdf-more-details, invoice-pdf-no-payment-rows, always-booked-cabin,
+expiring-bookings, welcome-popup, booking-start-end-popup.
+
+- **API**: `C:\RegalisBuild` branch `release-20261201` (one commit per kit, on top of `release-20261128`),
+  published to `C:\RegalisBuild\publish_20261201`; only the `Regalis.*` dll/exe/xml files were copied to
+  `Regalis_Prod\api` (web.config and appsettings untouched).
+- **Database** (in this order): `20261130120000_MeetingRoomGap`, `20261130130000_CompanyEmailAccounts`,
+  `20261130140000_AlwaysBookedCabin`, `20261201090000_CompanyWebsiteSetting`, `invoice-pdf-layout\db\company-details.sql`,
+  `20261201100000_ExpiringBookingsSettings`, `20261201110000_InvoiceDefaultSacCode`, `invoice-pdf-gst-details\db\invoice-terms.sql`,
+  `20261201120000_CompanyBankAccountType`, `invoice-pdf-more-details\db\bank-details.sql`, `invoice-pdf-more-details\db\centre-address.sql`,
+  `20261201130000_UserWelcomeShown`, `20261201150000_BookingPopupSeen`. Output: `C:\inetpub\wwwroot\prod_migrations_20261201.log`.
+- **Invoice terms**: production already had its own 10 terms (bookings / wallet wording), so `invoice-terms.sql`
+  left them; they now also print on invoices raised from quotations. The kit's approved invoice terms were not applied.
+- **Frontend**: `sw.js` and 7 chunks (`index`, `AdminAddCustomer-AAC1`, `AdminCustomersPages`, `AdminDashboardPage`,
+  `BookWorkspacePage-MB2`, `BookingPopups-BP1`, `WelcomePopup-WP1`). `env.js` and `web.config` not touched.
+- **Checks**: `/health` Healthy, new chunks served, https://myregalis.com 200. No signed-in tests were run.
+- **Values before**: `C:\inetpub\wwwroot\prod_values_before_20261201.txt`.
+- **Backups**: `C:\inetpub\wwwroot\Regalis_Prod_backup_20261201_1717_dec01_kits` and
+  `RegalisWorkSpace_PROD_20261201_1717_dec01_kits.bak`. To roll back: restore both (simplest), or run the
+  `_Rollback.sql` scripts newest first and restore the folder; put old company values back from the "values before" file.
+
+## 7 Dec 2026: the 3 Dec changes deployed straight to production (UAT and PRODTEST skipped, on request)
+
+Kits / changes: purchase-workflow (Purchase Management), quotation-terms-default, booking-detail-link,
+Date of Birth optional on Register / Onboarding, Membership page and Book Pass card tweaks.
+
+- **API**: `C:\RegalisBuild` branch `release-20261207` (from `release-20261201`; commits `kit: quotation-terms-default`,
+  `kit: purchase-workflow`), published to `C:\RegalisBuild\publish_20261207`; only the `Regalis.*` dll/exe/xml copied.
+- **Database**: `20261203120000_PurchaseWorkflow.sql` (3 new tables, `Purchase.DuplicatePaymentWindowSeconds`,
+  Purchase Management menu; the PURCHASE.APPROVE grant added no rows on production). Output: `C:\inetpub\wwwroot\prod_migrations_20261207.log`.
+- **Frontend**: `sw.js` and 11 chunks (`index`, `AdminExpensesPage-EX3`, `AdminPurchaseOrderPages`, `AdminQuotationPages`,
+  `BillingPayables-BF1`, `BookingDetailPage-BD1`, `MembershipPage`, `OnboardingPage`, `PassesPage`, `PurchaseWorkflow-PW1`,
+  `RegisterPage`). `env.js` and `web.config` not touched.
+- **Checks**: `/health` Healthy, new chunk served over https. No signed-in tests were run.
+- **Backups**: `C:\inetpub\wwwroot\Regalis_Prod_backup_20261207_1101_dec03_kits` and
+  `RegalisWorkSpace_PROD_20261207_1101_dec03_kits.bak`. To roll back: restore both, or restore the folder and run
+  `20261203120000_PurchaseWorkflow_Rollback.sql`.

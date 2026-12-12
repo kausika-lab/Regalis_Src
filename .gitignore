@@ -26,3 +26,9 @@ deploy/*/evidence/
 # ---- Local dev stack (machine-specific: SQL instance, ports, JWT key) ----
 local-dev/local.env.cmd
 local-dev/logs/
+
+# ---- Build and Python caches (regenerated on every run) ----
+__pycache__/
+*.pyc
+**/obj/
+**/bin/Debug/

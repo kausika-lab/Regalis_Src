@@ -21,6 +21,7 @@ import { C as Card } from "./Card-CNXipofE.js";
 import { P as PageHeader } from "./PageHeader-Y96MMVry.js";
 import { B as STATUS_LABEL, a as STATUS_TONE } from "./bookings-CeZsOhV5.js";
 import { b as money, a as timeIst, c as dateIst } from "./formatters-DFe5xCRi.js";
+import { VisitorAttendeeLink } from "./VisitorPages-VS1.js"; // visitors kit
 
 const muted = { color: "var(--text-muted)", fontSize: "var(--font-size-xs)" };
 
@@ -115,6 +116,7 @@ function BookingDetailPage() {
         pay === "due" && b.isPayLater ? e.jsx("div", { style: { color: "var(--color-warning)", fontSize: "var(--font-size-xs)", fontWeight: 600, marginTop: 2 }, children: money(due) + " due at the front desk" }) : null,
       ] }) }),
       e.jsx(Row, { label: "Status", testId: "bd-status", children: e.jsx(Badge, { tone: STATUS_TONE[b.status] ?? "neutral", children: STATUS_LABEL[b.status] ?? "—" }) }),
+      e.jsx(VisitorAttendeeLink, { bookingId: b.bookingId }),
     ] }) }),
   ] });
 }

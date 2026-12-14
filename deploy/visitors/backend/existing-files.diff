@@ -1,0 +1,18 @@
+The visitors kit changes ONE existing source file: two lines in DependencyInjection.cs.
+Everything else is new files under backend/src. Apply by hand on the server source.
+
+--- a/src/Regalis.Infrastructure/DependencyInjection.cs (as decompiled from local-dev/api, with the wifi kit's lines)
++++ b/src/Regalis.Infrastructure/DependencyInjection.cs
+@@ -150,6 +150,8 @@
+ 		services.AddScoped<IWifiAgentService, WifiAgentService>();
+ 		services.AddScoped<WifiJobs>();
+ 		services.AddHostedService<WifiWorker>();
++		// Visitor Management (visitors kit, Dec 2026).
++		Regalis.Infrastructure.Services.Visitors.VisitorRegistration.AddVisitors(services);
+ 		services.AddScoped<OfferEngine>();
+ 		services.AddScoped<IOfferAdminService, OfferAdminService>();
+ 		services.AddScoped<IOfferPortalService, OfferPortalService>();
+
+The line can go anywhere inside AddInfrastructure, after the DbContext registration.
+EF Core picks up the new entity configurations by itself (ApplyConfigurationsFromAssembly);
+the controllers are found by MVC. No other existing file changes.

@@ -362,7 +362,7 @@ alerts = wait(lambda: [m for m in mails_to(os.environ["REGALIS_ADMIN_EMAIL"], t0
 check("owner is emailed that a do-not-admit number was tried", len(alerts) >= 1, len(alerts))
 check("alerts are throttled (one per number and door within 2 min)", one(f"SELECT COUNT(*) FROM TRN_VisitorEvent WHERE Kind='blocklist_alert' AND NewValue='{mob(9)}'") in ("3",), one(f"SELECT COUNT(*) FROM TRN_VisitorEvent WHERE Kind='blocklist_alert' AND NewValue='{mob(9)}'"))
 s, b = call("DELETE", f"/admin/visitors/blocklist/{blk}", admin)
-check("owner removes the number; audit row written", s == 200 and one(f"SELECT COUNT(*) FROM TRN_AuditLog WHERE EntityName LIKE '%Visitor%' AND EntityId='{blk}'") not in (None, "0"), (s, b))
+check("owner removes the number; audit row written", s == 200 and one(f"SELECT COUNT(*) FROM TRN_AuditLog WHERE Action='DELETE' AND EntityName='VisitorDoNotAdmit' AND EntityId='{mob(9)}'") not in (None, "0"), (s, b))
 sql(f"UPDATE MST_VisitorDoNotAdmit SET Reason = 'VisE2E banned' WHERE DoNotAdmitId = {blk or 0}")
 
 # ---- 5. door 4: member invitations -----------------------------------------------------------------

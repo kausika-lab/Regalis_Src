@@ -496,6 +496,7 @@ public class VisitorEngine(RegalisDbContext db, IDateTimeProvider clock, Visitor
 		"checked_in_again" => "Checked in again",
 		"checked_out" => "Checked out",
 		"closed_unclosed" => "Closed at midnight, never checked out",
+		"closed_not_checked_in" => "Turned away at the close: not checked in by end of day",
 		"no_show" => "Did not turn up",
 		"cancelled" => "Cancelled",
 		"refused" => "Turned away",

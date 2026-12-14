@@ -55,7 +55,10 @@ Plus the 8 PM no-show job, the midnight close job, retention stripping and the d
 - **A no-show who turns up later** gets a new visit with a new pass; the old record keeps "Did not turn up".
   A visitor checked out by mistake can be checked back in the same day (the host is not messaged again).
 - **An invited guest who scans the QR the same day** joins their invitation: the Expected visit moves to Waiting.
-- **Waiting visits nobody checked in** stay Waiting at the end of the day (the document does not say; open point).
+- **Waiting visits nobody checked in** (user decision, 14 Dec): at the close time (midnight) the job turns them away
+  by itself: state Turned away, reason "Not checked in by end of day", a `closed_not_checked_in` event on the
+  timeline recorded as the system (no user), and no message to anyone. The Today screen only ever lists today's
+  Waiting visits, so nothing from an earlier day is left over. Departed and never-checked-out handling is unchanged.
 - **"Delete my details" before the retention date** needs `VISITOR.BLOCKLIST` (the owner), like the list.
 - **Photo, ID photo, cancel-if-empty and the standing cabin guest list** are shown in Settings as switches fixed
   off ("Fixed in this version"); their behaviour is not built.
@@ -71,7 +74,7 @@ Plus the 8 PM no-show job, the midnight close job, retention stripping and the d
 | 4 Door 2 | `/admin/visitors/kiosk`: QR redrawn every 2 minutes, valid 15 minutes, 4-digit code under it, full-screen button. Phone: `/v` (type the code), `/v/{token}` (name, mobile, optional company/email, host by name only after 3 letters, five reasons), `/v/pass/{token}`. Nothing is stored on the phone. |
 | 5 Door 4 | `/visitors`: here now, expected (WhatsApp link, send again, change, cancel), history with "Invite again", export. `/visitors/invite`: up to 6 guests, date up to 60 days ahead, from time and optional until, reason, desk note, WhatsApp link and/or email, saved contacts (8, can be hidden). Guest page `/i/{token}`: confirm, correct details, decline; the member is told. |
 | 6 Door 3 | `/bookings/{id}/attendees` (and a "Who is coming" row on the booking page): booker, colleagues from the same company, guests, "same people as last time", seat warning, complete flag. Prompt once after a new meeting room booking. Reminders the evening before and 2 hours before when the list is short. Guests removed from the list get their visit cancelled. |
-| Jobs | Every 30 s: 8 PM no-show (host told once), midnight close (Never checked out, leaving time blank), attendee reminders. Daily after 02:00 IST: retention stripping (name becomes "Name removed", mobile/email/company cleared), old reception tokens swept, visit counts recalculated. |
+| Jobs | Every 30 s: 8 PM no-show (host told once), midnight close (inside -> Never checked out, leaving time blank; still Waiting -> Turned away "Not checked in by end of day", silently), attendee reminders. Daily after 02:00 IST: retention stripping (name becomes "Name removed", mobile/email/company cleared), old reception tokens swept, visit counts recalculated. |
 
 ## Database: `db/migrations/20261214120000_Visitors.sql` (+ `_Rollback.sql`)
 
@@ -123,7 +126,7 @@ python -I deploy/visitors/tests/e2e_visitors.py     # env REGALIS_ADMIN_EMAIL/PA
 python -I deploy/visitors/tests/ui_visitors.py      # env as above + PYLIB (websocket-client), SHOTS_DIR
 ```
 
-- **e2e: 121/121 passed.** Existing endpoints still answer (bookings, tickets, payments, expenses, purchase bills,
+- **e2e: 128/128 passed.** Existing endpoints still answer (bookings, tickets, payments, expenses, purchase bills,
   compliance, reports, notifications); menus and permissions per role; door 1 rules (validation, already inside,
   check in twice, out, back in, wrong day, past date, turn away); door 2 (form, five reasons, host search by name only,
   register, pass, desk check-in, joining the open visit, expired = unknown 410 bodies, lock-out 429, other phones not
@@ -131,7 +134,7 @@ python -I deploy/visitors/tests/ui_visitors.py      # env as above + PYLIB (webs
   links, email with the /i/ link, confirm, correct, other member cannot see or change, move time, cancel, 7 guests,
   60 days, past date, same-day scan, contacts hide, export); door 3 (prompt once, booker + seats, colleagues only from
   the company, save list, side table, over seats warning, removals cancelled, only the booker, desk booking refused,
-  booking unchanged); jobs (no-show, never checked out, host told once, new visit later); log, export filename +
+  booking unchanged); jobs (no-show, never checked out, host told once, new visit later; a Waiting walk-in from an earlier day is not on Today, then turned away by the midnight job with the reason, a system event and no message); log, export filename +
   audit, locked and nonsense settings refused; strip details owner only; clean-up.
 - **UI (headless Chrome, 1366 px and 390 px): 50/50 passed.** Admin Today, New visitor with host search, record + check out, reception screen QR and code, log, settings (locked switches disabled), phone fit of the four admin pages; walk-in form from the QR, pass, nothing stored on the phone, code page, expired and wrong code wording, invitation confirm; member prompt, My visitors, invite with WhatsApp link, "Who is coming" row, attendee list save; existing admin and customer pages, no JavaScript errors. Front-end unit tests: 24/24.
 - **Existing behaviour:** before installing, every parameterless admin GET in Swagger (181) was recorded on the old
@@ -160,6 +163,5 @@ previous DLLs and front-end files.
 
 - WhatsApp or SMS sending by a provider (only links); the SMS fallback after 2 minutes needs a provider.
 - Photo and ID photo capture, cancel-if-empty, standing cabin guest list (switches fixed off).
-- What happens to visitors left Waiting at the end of the day.
 - The retention job runs once a day after 02:00 IST; it was not run end to end in the tests (the owner's
   "Delete details" uses the same code and is tested).

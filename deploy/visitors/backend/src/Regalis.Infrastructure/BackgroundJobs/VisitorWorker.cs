@@ -92,7 +92,7 @@ public class VisitorJobs(RegalisDbContext db, VisitorEngine engine, ILogger<Visi
 		return due.Count;
 	}
 
-	/// <summary>Sets the visit over with the leaving time blank and the never-checked-out flag (7.3, 12.3).</summary>
+	/// <summary>Sets the visit over with the leaving time blank and the never-checked-out flag (7.3, 12.3); a visit still Waiting is turned away by the system.</summary>
 	public async Task<int> CloseAsync(CancellationToken ct, bool force = false)
 	{
 		VisitorConfig cfg = await engine.ConfigAsync(ct);
@@ -112,11 +112,25 @@ public class VisitorJobs(RegalisDbContext db, VisitorEngine engine, ILogger<Visi
 			v.UpdatedUtc = Now;
 			engine.Event(v.VisitId, "closed_unclosed", null, "The midnight job", "Nobody checked them out. The leaving time is left blank.");
 		}
+		// User decision (14 Dec 2026): a visit still Waiting (a QR walk-in nobody checked in) is turned away by the
+		// system at the close time. No user, no message to anyone; the reason and an event stay on the record.
+		List<VisitorVisit> waiting = await db.Set<VisitorVisit>()
+			.Where(v => v.State == VisitState.Waiting && (v.VisitDate < today || (closeToday && v.VisitDate == today)))
+			.OrderBy(v => v.VisitId).Take(500).ToListAsync(ct);
+		foreach (VisitorVisit v in waiting)
+		{
+			v.State = VisitState.Refused;
+			v.RejectReason = "Not checked in by end of day";
+			v.ClosedUtc = Now;
+			v.UpdatedUtc = Now;
+			engine.Event(v.VisitId, "closed_not_checked_in", null, "The midnight job", "Not checked in by end of day. Turned away by the system; nobody was messaged.");
+		}
+		due.AddRange(waiting);
 		if (due.Count > 0)
 		{
 			await db.SaveChangesAsync(ct);
 			engine.Signal.Bump();
-			logger.LogInformation("Visitors: {Count} visits closed as never checked out", due.Count);
+			logger.LogInformation("Visitors: {Count} visits closed (never checked out, or not checked in by end of day)", due.Count);
 		}
 		return due.Count;
 	}

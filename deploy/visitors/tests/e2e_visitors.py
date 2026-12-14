@@ -498,6 +498,24 @@ check("never-checked-out visit keeps a blank leaving time", one(f"SELECT CASE WH
 check("host told once that the guest did not turn up", one(f"SELECT COUNT(*) FROM TRN_Notification WHERE UserId={c1} AND ReferenceId={ns} AND Title LIKE '%did not turn up%'") == "1")
 s, b = call("POST", "/admin/visitors", desk, {"mobile": mob(50), "fullName": "VisE2E No Show", "hostMemberId": c1, "purpose": 1, "now": True})
 check("the no-show turns up later: a new visit with a new pass", s == 200 and b["data"]["id"] != ns and b["data"]["state"] == 3, (s, b))
+# user decision 14 Dec: a QR walk-in still Waiting at the close is turned away by the system, silently
+s, tk4 = call("GET", "/admin/visitors/token", desk)
+s, b = call("POST", f"/v/{tk4['data']['token']}/register", body={"name": "VisE2E Left Waiting", "mobile": mob(52), "hostMemberId": c1, "purpose": 1}, ip=f"198.18.2.{random.randint(2, 250)}")
+lw = int(one(f"SELECT VisitId FROM TRN_VisitorVisit WHERE VisitorMobile='{mob(52)}' AND State=2") or 0)
+check("set-up: a QR walk-in left Waiting", s == 200 and lw > 0, (s, b))
+notes_before = one(f"SELECT COUNT(*) FROM TRN_Notification WHERE ReferenceType='VisitorVisit' AND ReferenceId={lw}")
+t_lw = time.time()
+sql(f"UPDATE TRN_VisitorVisit SET VisitDate = DATEADD(day, -1, VisitDate) WHERE VisitId = {lw}")
+s, b = call("GET", "/admin/visitors/today", desk)
+check("Today never shows a Waiting visit from an earlier day", s == 200 and not any(r["id"] == lw for r in b["data"]["waiting"]), b.get("data", {}).get("waiting"))
+st = wait(lambda: one(f"SELECT State FROM TRN_VisitorVisit WHERE VisitId={lw}") == "8", 75)
+check("midnight job: still Waiting -> Turned away", st, one(f"SELECT State FROM TRN_VisitorVisit WHERE VisitId={lw}"))
+check("reason 'Not checked in by end of day', closed, nobody checked them in", one(f"SELECT CASE WHEN RejectReason='Not checked in by end of day' AND ClosedUtc IS NOT NULL AND ArrivedUtc IS NULL AND ArrivedByUserId IS NULL THEN 1 ELSE 0 END FROM TRN_VisitorVisit WHERE VisitId={lw}") == "1")
+check("timeline event recorded as the system (no user)", one(f"SELECT COUNT(*) FROM TRN_VisitorEvent WHERE VisitId={lw} AND Kind='closed_not_checked_in' AND ByUserId IS NULL AND ByMemberId IS NULL") == "1")
+check("no message to anyone (no new notification, no email to the host)",
+      one(f"SELECT COUNT(*) FROM TRN_Notification WHERE ReferenceType='VisitorVisit' AND ReferenceId={lw}") == notes_before and not mails_to(c1_email, t_lw), notes_before)
+s, b = call("GET", f"/admin/visitors/{lw}", desk)
+check("record shows Turned away with the reason", s == 200 and b["data"]["visit"]["state"] == 8 and b["data"]["visit"]["rejectReason"] == "Not checked in by end of day", b.get("data", {}).get("visit"))
 
 # ---- 8. log, export, settings ------------------------------------------------------------------------
 s, b = call("GET", "/admin/visitors/log", desk, params={"from": (today - dt.timedelta(days=2)).isoformat(), "to": DAY1.isoformat(), "search": "VisE2E"})

@@ -1,4 +1,5 @@
-The visitors kit changes ONE existing source file: two lines in DependencyInjection.cs.
+The visitors kit changes ONE existing source file, DependencyInjection.cs: two added lines, and one
+line extended for the "Who is coming" confirmation hook (15 Dec 2026).
 Everything else is new files under backend/src. Apply by hand on the server source.
 
 --- a/src/Regalis.Infrastructure/DependencyInjection.cs (as decompiled from local-dev/api, with the wifi kit's lines)
@@ -13,6 +14,15 @@ Everything else is new files under backend/src. Apply by hand on the server sour
  		services.AddScoped<IOfferAdminService, OfferAdminService>();
  		services.AddScoped<IOfferPortalService, OfferPortalService>();
 
-The line can go anywhere inside AddInfrastructure, after the DbContext registration.
+--- a/src/Regalis.Infrastructure/DependencyInjection.cs   (Who is coming, 15 Dec 2026)
++++ b/src/Regalis.Infrastructure/DependencyInjection.cs
+@@ -69,1 +69,1 @@
+-			dbOptions.AddInterceptors(provider.GetRequiredService<PassActivationInterceptor>(), provider.GetRequiredService<AuditSaveChangesInterceptor>(), provider.GetRequiredService<AdminEventInterceptor>(), provider.GetRequiredService<ReportCacheInterceptor>(), provider.GetRequiredService<BillingFinanceRulesInterceptor>(), provider.GetRequiredService<PurchaseWorkflowInterceptor>());
++			dbOptions.AddInterceptors(provider.GetRequiredService<PassActivationInterceptor>(), provider.GetRequiredService<AuditSaveChangesInterceptor>(), provider.GetRequiredService<AdminEventInterceptor>(), provider.GetRequiredService<ReportCacheInterceptor>(), provider.GetRequiredService<BillingFinanceRulesInterceptor>(), provider.GetRequiredService<PurchaseWorkflowInterceptor>(), provider.GetRequiredService<Regalis.Infrastructure.Persistence.Interceptors.VisitorBookingInterceptor>());
+
+Add the VisitorBookingInterceptor as the LAST interceptor in whatever AddInterceptors list the server source
+has; keep every interceptor already there. It is registered (AddScoped) by VisitorRegistration.AddVisitors.
+
+The AddVisitors line can go anywhere inside AddInfrastructure, after the DbContext registration.
 EF Core picks up the new entity configurations by itself (ApplyConfigurationsFromAssembly);
 the controllers are found by MVC. No other existing file changes.

@@ -61,6 +61,8 @@ public interface IVisitorPortalService
 	Task<List<CompanyMemberDto>> CompanyMembersAsync(CancellationToken ct = default);
 	Task<List<AttendeeInputDto>> LastAttendeesAsync(long bookingId, CancellationToken ct = default);
 	Task<AttendeePromptDto?> AttendeePromptAsync(CancellationToken ct = default);
+	Task<AttendeeSetupDto> AttendeeSetupAsync(long? workspaceId, DateTime? startUtc, CancellationToken ct = default);
+	Task<AttendeeCheckDto> CheckAttendeesAsync(AttendeeCheckRequest request, CancellationToken ct = default);
 }
 
 /// <summary>410 for an expired, wrong or unknown token - one response for all three (17.1).</summary>

@@ -50,7 +50,9 @@ public enum VisitRegisteredVia : byte
 public enum BookingAttendeeKind : byte
 {
 	Member = 1,
-	Guest = 2
+	Guest = 2,
+	/// <summary>"Guest N - name to follow": a seat the member has not named yet (Who is coming step).</summary>
+	ToFollow = 3
 }
 
 /// <summary>MST_Visitor - one row per person, found by mobile number (16.1).</summary>

@@ -14,6 +14,82 @@ All six build stages of the document are in this kit:
 
 Plus the 8 PM no-show job, the midnight close job, retention stripping and the do-not-admit list.
 
+Added on 15 Dec 2026: the **"Who is coming"** step in the customer's meeting room booking (section below).
+
+## Who is coming (15 Dec 2026)
+
+What was asked: a step between "Pick a room" and "Review & pay" in the customer portal's Meeting Room booking, where the
+member names the people coming. Nothing may exist until the booking is confirmed; on confirmation, by wallet or by
+pay later at the front desk, the guests become ordinary Expected visitors on the admin Visitors screens.
+
+How it works:
+
+- **The step.** A card like Review & pay: "Who is coming", a Back link, the room and its real seat count from the
+  chosen room ("Board Room · seats 8"), the booker (fixed), "+ Add someone from my company" (colleagues of the same
+  company, no contact details, no visitor record), "+ Add a guest" (full name, mobile and email required, company
+  optional), an × on every row, a running count "4 of 8 named", a warning (never a refusal) over the seat count,
+  "I don't know everyone yet", and "Continue to payment". The rows live in the booking page, so Back from Review & pay
+  and Change dates keep them. Continue only checks the rows with the API (`POST portal/visitors/attendees/check`);
+  nothing is saved.
+- **Rules on each row** (same on the step and on the edit screen): name 2-120 characters; a valid 10-digit Indian
+  mobile, stored digits only; a valid email; the same mobile or email twice refuses the second row ("That number is
+  already on this list." / "That email is already on this list."); a number on the do-not-admit list refuses that row
+  only with "This guest cannot be added. Please call the front desk." (managers get the usual alert; the booking is not
+  blocked). With "I don't know everyone yet", a guest row left empty is kept as "Guest N — name to follow".
+- **The gate** is the setting `rooms.attendeesRequiredToPay` (the brief's attendees_required_to_pay) on the Visitors
+  settings screen: `soft` (default) - Continue needs one person besides the booker, or the tick; `hard` - one person
+  besides the booker, the tick does not replace it; `off` - the step can be skipped. A colleague counts as a person.
+- **At payment** the page holds the room as before, then saves the names on that PENDING booking
+  (`PUT portal/bookings/{id}/attendees`, rows with no visit), then confirms as before. If saving the names fails, the
+  hold is released and nothing is paid. If a wallet payment fails, the hold and its names stay; trying again on the
+  same page reuses that hold; coming back later to the same room and time offers the names again
+  (`GET portal/visitors/attendee-setup?workspaceId=&startUtc=`).
+- **On confirmation** (the hook is `VisitorBookingInterceptor`, an EF Core interceptor: it notes a booking whose
+  Status becomes Confirmed and acts after the transaction commits - so wallet, pay later, online payment and admin
+  confirmation all count, and nothing depends on a payment succeeding): `VisitorAttendeeFlow.MaterialiseAsync` makes
+  one Expected visit per named guest (registered via "Attendee list", tied to the booking, expected at the booking
+  start), one invitation each (email with the pass and the /i/ link; a WhatsApp link for the member on the list), one
+  in-app notice to the member, nothing for colleagues; the booking is flagged incomplete (side table) while a "name to
+  follow" row remains. The visit's first timeline event is "Added to the attendee list by <member>" at the time the
+  name was typed. The visitor worker repeats this every 30 s for a confirmed booking whose guests still have no visit
+  2 minutes later (safety net).
+- **Abandoned / failed / cancelled.** Closing the tab or a failed wallet payment creates nothing. A cancelled booking,
+  and an unpaid pay-later booking released after its start time by the existing `PayLaterSweeper` (it sets the
+  booking Cancelled), cancels the guests' Expected visits through the same interceptor (worker sweep as a safety net)
+  and messages nobody; reminders only look at confirmed bookings, so they stop.
+- **Edit screen** `/bookings/{id}/attendees`: now edits a list made in the wizard. Only newly added guests get a visit
+  and an invitation; nobody is messaged twice; a removed guest's visit is cancelled at once (gone from Reception
+  Today); a named guest replaces the first "name to follow" seat. Email is required here too.
+- **Reception Today:** "Expected today, still to arrive" groups the guests of one booking, in time order with
+  everybody else: "Meeting room — <room>", "Booked by <member>", the time, the booking number, "+2 members from
+  <company>" (members are context, not visitor rows), "Unpaid" for a confirmed pay-later booking not yet paid,
+  and "Registered by Attendee list (4 of 6 named)" while names are to follow. Check in is per guest. "In the
+  building" is now "In the building now".
+- **Visitor record:** the booking (number linking to Admin > Bookings, room, date, time, who booked it, Unpaid).
+- **Log:** "How registered" = "Attendee list" was already a filter value; the Excel export has two new columns,
+  "Booking" (the booking number) and "Meeting room".
+- **Reminders** (evening before, 2 h ahead) now go only while the list has "name to follow" rows; a fully named list
+  gets none. A booking is never cancelled for an incomplete list. The headcount changes no price.
+
+Where this differs from the brief, and why:
+
+- **WhatsApp / SMS:** there is no provider. Invitations go by email (always possible now that email is required) plus
+  an in-app notice to the member and the existing WhatsApp click-to-chat link on the member's list; the channel
+  abstraction (`IVisitorMessageChannel`) is unchanged, so a provider can be added later. The invitation records say
+  what really happened.
+- **Where the names live before confirmation:** the wizard does not create a booking until payment (unchanged), so
+  until then the names live in the page; they are written to the pending booking right before it is confirmed.
+- **The `hard` gate** is enforced when the names are saved on a pending booking and by the step; a booking confirmed
+  without going through the step (the admin's New booking) is not refused.
+- **Admin > Bookings > New booking** (booking on behalf of a member) has no Who is coming step; the brief covers the
+  customer portal. Such bookings keep the old one-time prompt to the member.
+- **Door 3 as built changes** (the brief wins): the one-time "who is coming" prompt is not shown for a booking whose
+  names came from the wizard; guests need an email; duplicates and do-not-admit numbers are refused per row (field
+  errors, all rows at once) instead of one 409; visits are created on confirmation, not when the list is saved;
+  reminders follow "name to follow" rows instead of "fewer names than seats".
+- **"Meeting rooms with names missing"** on Reception Today still lists rooms with fewer names than seats (unchanged).
+- If "Ask meeting room bookers for names" is switched off, the gate behaves as `off`.
+
 ## Decisions (user, before the build)
 
 - **No WhatsApp or SMS provider.** Members are told in the app (the existing Notifications; the existing
@@ -112,12 +188,19 @@ Permissions `VISITOR.*` with grants as above; menus `ADM_VISITORS` (/admin/visit
   `IVisitorServices.cs`; Infrastructure `Persistence/Configurations/VisitorConfigurations.cs`,
   `Services/Visitors/VisitorEngine.cs`, `VisitorAdminService.cs`, `VisitorPublicService.cs`, `VisitorPortalService.cs`,
   `VisitorRegistration.cs`, `BackgroundJobs/VisitorWorker.cs`; API `Controllers/VisitorsController.cs`.
-- `backend/existing-files.diff`: two lines in `DependencyInjection.cs`.
-- `frontend/assets/VisitorPages-VS1.js` (staff and member pages), `VisitorPublic-VS1.js` (phone pages).
+- Who is coming adds `Services/Visitors/VisitorAttendeeFlow.cs` and `Persistence/Interceptors/VisitorBookingInterceptor.cs`.
+- `backend/existing-files.diff`: `DependencyInjection.cs` - two lines (AddVisitors) and the interceptor added at the end
+  of the `AddInterceptors(...)` list.
+- `frontend/assets/VisitorPages-VS1.js` (staff and member pages), `VisitorPublic-VS1.js` (phone pages),
+  `VisitorWho-VS2.js` (the Who is coming step).
 - `frontend/apply.mjs`: copies both, patches `index-DI5X4c9f.js` (lazy chunks, routes, attendee prompt) and
-  `BookingDetailPage-BD1.js` ("Who is coming" row, meeting rooms only), bumps `sw.js` to `visitors-1`.
+  `BookingDetailPage-BD1.js` ("Who is coming" row, meeting rooms only) and `BookWorkspacePage-MB2.js` (the step,
+  customer meeting room bookings only: import, list state, room -> step, names saved at payment, Back, step labels,
+  reset), bumps `sw.js` to `visitors-2`.
   Idempotent, fails loudly on a missing anchor, handles CRLF.
-- `tests/e2e_visitors.py`, `tests/ui_visitors.py`.
+- `tests/e2e_visitors.py`, `tests/ui_visitors.py`; `tests/e2e_visitors_who.py`, `tests/ui_visitors_who.py` (Who is coming).
+- `db/migrations/20261215120000_VisitorsWhoIsComing.sql` (+ `_Rollback.sql`): the setting `rooms.attendeesRequiredToPay`
+  = soft and a column note (attendee Kind 3 = name to follow). No table or column change.
 
 ## Tests (14 Dec 2026, local Dev, mail to the SMTP sink on 127.0.0.1:2525)
 
@@ -141,12 +224,41 @@ python -I deploy/visitors/tests/ui_visitors.py      # env as above + PYLIB (webs
   build and again on the new one: same status codes on all 181 (bodies differ only where data or the new menus and
   permissions appear).
 
+### Who is coming tests (15 Dec 2026, local Dev, mail to the SMTP sink)
+
+```
+python -I deploy/visitors/tests/e2e_visitors_who.py   # env REGALIS_ADMIN_EMAIL/PASSWORD, VIS_MAIL_DIR
+python -I deploy/visitors/tests/ui_visitors_who.py    # env as above + PYLIB (websocket-client), SHOTS_DIR
+```
+
+- **e2e: 71/71 passed.** The brief's acceptance tests by number: T1 pay later creates the records and sends the
+  invitations as the wallet does; T2 names on a pending booking that is never paid create nothing (no record, no email,
+  not on Reception Today); T3 after a failed wallet payment the names are on the pending booking and offered back for
+  the same room and time, and the retry confirms; T5 one Expected record and one invitation per guest, nothing for
+  members; T6 four guests grouped on Today with the room name and who booked it; T7 check in one, three stay Expected;
+  T8 Unpaid on a pay-later group; T9 the log filter and the export's Booking / Meeting room columns; T10 a removed
+  guest leaves Today at once, only the new guest is invited; T11 nine people for the eight-seat Board Room warn and
+  save; T12 a fully named list gets no reminder while a list with a name to follow does; T13 no email -> refused (step
+  and edit screen). Also: row validation and messages, do-not-admit row, soft / hard / off gate, setting values, the
+  record's booking and first event, cancelled booking -> visits cancelled without messages, a booking cancelled outside
+  the booking screens -> worker sweep, price unchanged, desk booking unchanged, clean-up.
+- **UI (headless Chrome, 1366 px and 390 px): 43/43 passed.** The step on the customer's Book Workspace page (sub-line
+  with the real seat count, count, gate, email error, colleague, Continue), T4 Back and Change dates keep the list,
+  T3 a simulated failed wallet payment (the browser answers the confirm call with a 500) and the retry on the same
+  hold, T2 leaving Review & pay creates nothing, T11 warning, "name to follow", T1 pay later, price shown = quote =
+  amount booked, desk goes straight to Review & pay, phone fit; admin Today group (room, booked by, Unpaid,
+  "6 of 7 named", members as context), T7 check in one, the record, T9 the log filter, the settings select; T10 the
+  member removes a guest on the edit screen. No JavaScript errors.
+- **Existing suites after the change:** `e2e_visitors.py` 128/128 (three door-3 checks now give guests an email, as the
+  brief requires), `ui_visitors.py` 50/50 (the attendee-list check types an email), front-end unit tests 24/24, and
+  the 181 parameterless admin GETs answer with the same status codes as the build before the visitors kit.
+
 ## Deploy order (when asked; not done)
 
 1. Backend source (Regalis-live): copy `backend/src/**`, apply `existing-files.diff`, build.
-2. Run `20261214120000_Visitors.sql` together with the new API.
-3. Front end: run `node deploy/visitors/frontend/apply.mjs <frontend folder>` (or promote the two new chunks,
-   `index-DI5X4c9f.js`, `BookingDetailPage-BD1.js` and `sw.js`).
+2. Run `20261214120000_Visitors.sql`, then `20261215120000_VisitorsWhoIsComing.sql`, together with the new API.
+3. Front end: run `node deploy/visitors/frontend/apply.mjs <frontend folder>` (or promote the three new chunks,
+   `index-DI5X4c9f.js`, `BookingDetailPage-BD1.js`, `BookWorkspacePage-MB2.js` and `sw.js`).
 4. Go-live checks:
    - Set `public.baseUrl` in Visitor settings if the customer portal address setting is not the public site,
      because invitation links and the reception QR use it.
@@ -156,6 +268,7 @@ python -I deploy/visitors/tests/ui_visitors.py      # env as above + PYLIB (webs
 
 ## Rollback
 
+`20261215120000_VisitorsWhoIsComing_Rollback.sql` removes the setting and the "name to follow" rows (run it first).
 `20261214120000_Visitors_Rollback.sql` drops the ten tables, the permissions and the menu rows. Then put back the
 previous DLLs and front-end files.
 

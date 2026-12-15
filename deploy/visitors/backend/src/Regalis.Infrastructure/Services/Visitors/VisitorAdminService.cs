@@ -95,7 +95,37 @@ public class VisitorAdminService(VisitorEngine engine, ICurrentUser user) : IVis
 		List<VisitorVisit> yest = await Db.Set<VisitorVisit>().AsNoTracking().Where(v => v.VisitDate == yesterday).ToListAsync(ct);
 		VisitorYesterdayDto y = new VisitorYesterdayDto(yest.Count(v => v.State != VisitState.Cancelled), yest.Count(v => v.State == VisitState.NoShow), yest.Count(v => v.State == VisitState.Unclosed));
 		bool canReject = cfg.Bool("desk.canReject") || user.HasPermission("VISITOR.SETTINGS");
-		return new VisitorTodayDto(figures, waiting, inside, expected, shortLists, y, cfg.AmberHours, canReject, engine.Signal.Version, Now);
+		List<VisitorBookingGroupDto> groups = await BookingGroupsAsync(expected.Where(r => r.BookingId.HasValue).Select(r => r.BookingId!.Value).Distinct().ToList(), ct);
+		return new VisitorTodayDto(figures, waiting, inside, expected, shortLists, y, cfg.AmberHours, canReject, engine.Signal.Version, Now, groups);
+	}
+
+	/// <summary>Who is coming: one group per meeting room booking with guests still expected today (room, who booked it,
+	/// "4 of 6 named" while names are to follow, Unpaid for a pay-later booking not paid yet, members as context only).</summary>
+	private async Task<List<VisitorBookingGroupDto>> BookingGroupsAsync(List<long> ids, CancellationToken ct)
+	{
+		if (ids.Count == 0)
+		{
+			return new();
+		}
+		var bookings = await (from b in Db.Bookings.IgnoreQueryFilters().AsNoTracking()
+			join w in Db.Workspaces.IgnoreQueryFilters().AsNoTracking() on b.WorkspaceId equals w.WorkspaceId
+			join u in Db.Users.IgnoreQueryFilters().AsNoTracking() on b.CustomerId equals u.UserId
+			where ids.Contains(b.BookingId)
+			select new { b.BookingId, b.BookingNumber, w.WorkspaceName, u.FullName, u.CompanyName, b.StartUtc, b.EndUtc, b.Status, b.IsPayLater, b.AmountPaid, b.TotalAmount }).ToListAsync(ct);
+		var rows = await Db.Set<BookingAttendee>().AsNoTracking().Where(a => ids.Contains(a.BookingId) && a.RemovedUtc == null).Select(a => new { a.BookingId, a.Kind }).ToListAsync(ct);
+		return bookings.OrderBy(b => b.StartUtc).Select(b =>
+		{
+			int members = rows.Count(a => a.BookingId == b.BookingId && a.Kind == BookingAttendeeKind.Member);
+			int guests = rows.Count(a => a.BookingId == b.BookingId && a.Kind == BookingAttendeeKind.Guest);
+			int follow = rows.Count(a => a.BookingId == b.BookingId && a.Kind == BookingAttendeeKind.ToFollow);
+			int named = 1 + members + guests;
+			int listed = named + follow;
+			bool unpaid = b.IsPayLater && b.AmountPaid < b.TotalAmount && b.Status is BookingStatus.Confirmed or BookingStatus.CheckedIn;
+			string? membersNote = members == 0 ? null
+				: $"+{members} member{(members == 1 ? "" : "s")}{(string.IsNullOrWhiteSpace(b.CompanyName) ? "" : " from " + b.CompanyName.Trim())}";
+			return new VisitorBookingGroupDto(b.BookingId, b.BookingNumber, b.WorkspaceName, b.FullName, b.StartUtc, b.EndUtc, named, listed,
+				follow > 0 ? $"{named} of {listed} named" : null, unpaid, members, membersNote);
+		}).ToList();
 	}
 
 	/// <summary>The push channel for the waiting card (3.6): a long poll that answers as soon as anything changes, or after 25 s.</summary>
@@ -554,7 +584,8 @@ public class VisitorAdminService(VisitorEngine engine, ICurrentUser user) : IVis
 		VisitorRowDto row = await RowAsync(v, ct);
 		List<VisitorEvent> events = await Db.Set<VisitorEvent>().AsNoTracking().Where(e => e.VisitId == id).OrderBy(e => e.AtUtc).ThenBy(e => e.EventId).ToListAsync(ct);
 		bool anon = v.AnonymisedUtc.HasValue;
-		List<VisitorEventDto> timeline = events.Select(e => new VisitorEventDto(e.EventId, e.Kind, VisitorEngine.EventLabel(e.Kind), e.AtUtc, e.ByLabel, e.Field,
+		List<VisitorEventDto> timeline = events.Select(e => new VisitorEventDto(e.EventId, e.Kind,
+			e.Kind == "added_to_list" && !string.IsNullOrEmpty(e.ByLabel) ? "Added to the attendee list by " + e.ByLabel : VisitorEngine.EventLabel(e.Kind), e.AtUtc, e.ByLabel, e.Field,
 			anon ? null : e.OldValue, anon ? null : e.NewValue, anon && e.Kind is "host_message" or "edited" ? null : e.Detail)).ToList();
 		// Host messages: what was sent, and whether the member opened it (the in-app notice's read flag).
 		List<Notification> notes = await Db.Notifications.IgnoreQueryFilters().AsNoTracking()
@@ -575,7 +606,21 @@ public class VisitorAdminService(VisitorEngine engine, ICurrentUser user) : IVis
 		bool canBlock = user.HasPermission("VISITOR.BLOCKLIST");
 		bool blocked = canBlock && v.VisitorMobile != null && await engine.BlockedAsync(v.VisitorMobile, ct);
 		return new VisitorRecordDto(row, timeline, messages, await engine.RowsAsync(previous, ct, false), VisitorEngine.InvitationState(inv), count,
-			person?.OptedOutUtc != null, canBlock, canBlock && !anon, blocked);
+			person?.OptedOutUtc != null, canBlock, canBlock && !anon, blocked, await BookingLinkAsync(v.BookingId, ct));
+	}
+
+	private async Task<VisitorBookingLinkDto?> BookingLinkAsync(long? bookingId, CancellationToken ct)
+	{
+		if (!bookingId.HasValue)
+		{
+			return null;
+		}
+		return await (from b in Db.Bookings.IgnoreQueryFilters().AsNoTracking()
+			join w in Db.Workspaces.IgnoreQueryFilters().AsNoTracking() on b.WorkspaceId equals w.WorkspaceId
+			join u in Db.Users.IgnoreQueryFilters().AsNoTracking() on b.CustomerId equals u.UserId
+			where b.BookingId == bookingId.Value
+			select new VisitorBookingLinkDto(b.BookingId, b.BookingNumber, w.WorkspaceName, b.StartUtc, b.EndUtc, u.FullName, (byte)b.Status,
+				b.IsPayLater && b.AmountPaid < b.TotalAmount && (b.Status == BookingStatus.Confirmed || b.Status == BookingStatus.CheckedIn))).FirstOrDefaultAsync(ct);
 	}
 
 	public async Task<string> OptOutAsync(long id, CancellationToken ct = default)
@@ -688,7 +733,7 @@ public class VisitorAdminService(VisitorEngine engine, ICurrentUser user) : IVis
 		List<VisitorRowDto> rows = await engine.RowsAsync(visits, ct, false);
 		using XLWorkbook wb = new XLWorkbook();
 		IXLWorksheet ws = wb.Worksheets.Add("Visitors");
-		string[] head = { "Date", "Pass", "Visitor", "Mobile", "Company", "Here to see", "Reason", "Registered", "Checked in", "Checked out", "What happened", "Registered by" };
+		string[] head = { "Date", "Pass", "Visitor", "Mobile", "Company", "Here to see", "Reason", "Registered", "Checked in", "Checked out", "What happened", "Registered by", "Booking", "Meeting room" };
 		for (int i = 0; i < head.Length; i++)
 		{
 			ws.Cell(1, i + 1).Value = head[i];
@@ -709,6 +754,8 @@ public class VisitorAdminService(VisitorEngine engine, ICurrentUser user) : IVis
 			ws.Cell(rowNo, 10).Value = x.DepartedUtc.HasValue ? IstClock.ToIst(x.DepartedUtc.Value).ToString("HH:mm", CultureInfo.InvariantCulture) : (x.NeverCheckedOut ? "never checked out" : "");
 			ws.Cell(rowNo, 11).Value = x.StateLabel;
 			ws.Cell(rowNo, 12).Value = x.RegisteredByLabel;
+			ws.Cell(rowNo, 13).Value = x.BookingNumber ?? "";
+			ws.Cell(rowNo, 14).Value = x.RoomName ?? "";
 			rowNo++;
 		}
 		ws.Columns().AdjustToContents(1, Math.Min(rowNo, 200));
@@ -831,6 +878,14 @@ public class VisitorAdminService(VisitorEngine engine, ICurrentUser user) : IVis
 				if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) || n < min || n > max)
 				{
 					errors.Add(new ApiError("VALIDATION_ERROR", $"A whole number from {min} to {max}.", key));
+					continue;
+				}
+			}
+			else if (key == "rooms.attendeesRequiredToPay")
+			{
+				if (value is not ("off" or "soft" or "hard"))
+				{
+					errors.Add(new ApiError("VALIDATION_ERROR", "Off, soft or hard.", key));
 					continue;
 				}
 			}

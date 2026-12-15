@@ -13,7 +13,7 @@ public record VisitorRowDto(
 	byte HostKind, long? HostMemberId, string HostName, string? HostWhere, long? BookingId, string? RoomName, string? BookedBy,
 	byte Purpose, string PurposeLabel, byte Via, string ViaLabel, string RegisteredByLabel,
 	DateTime CreatedUtc, DateTime VisitDate, DateTime? ExpectedUtc, DateTime? ExpectedUntilUtc, DateTime? ArrivedUtc, string? ArrivedBy,
-	DateTime? DepartedUtc, bool NeverCheckedOut, string? DeskNote, string? RejectReason, bool Anonymised, string? AttendeeInfo);
+	DateTime? DepartedUtc, bool NeverCheckedOut, string? DeskNote, string? RejectReason, bool Anonymised, string? AttendeeInfo, string? BookingNumber = null);
 
 public record VisitorEventDto(long Id, string Kind, string Label, DateTime AtUtc, string? By, string? Field, string? OldValue, string? NewValue, string? Detail);
 
@@ -27,7 +27,17 @@ public record VisitorYesterdayDto(int Total, int NoShows, int NeverCheckedOut);
 
 public record VisitorTodayDto(
 	VisitorFiguresDto Figures, List<VisitorRowDto> Waiting, List<VisitorRowDto> Inside, List<VisitorRowDto> Expected,
-	List<VisitorShortListDto> ShortLists, VisitorYesterdayDto Yesterday, int AmberHours, bool CanReject, long Version, DateTime ServerUtc);
+	List<VisitorShortListDto> ShortLists, VisitorYesterdayDto Yesterday, int AmberHours, bool CanReject, long Version, DateTime ServerUtc,
+	List<VisitorBookingGroupDto>? Bookings = null);
+
+/// <summary>Who is coming: one meeting room booking whose guests are expected today, shown as a group on Reception
+/// Today. NamedNote ("4 of 6 named") only while "name to follow" rows remain; Unpaid for a confirmed pay-later booking
+/// not yet paid; MembersNote ("+2 members from Vela Partners") for members on the list, who are not visitor rows.</summary>
+public record VisitorBookingGroupDto(long BookingId, string BookingNumber, string RoomName, string BookedBy, DateTime StartUtc, DateTime EndUtc,
+	int Named, int Listed, string? NamedNote, bool Unpaid, int Members, string? MembersNote);
+
+/// <summary>The booking a visit belongs to (visitor record): room, time, who booked it, and whether it is still unpaid.</summary>
+public record VisitorBookingLinkDto(long BookingId, string BookingNumber, string RoomName, DateTime StartUtc, DateTime EndUtc, string BookedBy, byte Status, bool Unpaid);
 
 public record VisitorStreamDto(long Version, bool Changed);
 
@@ -56,7 +66,7 @@ public record VisitorInvitationStateDto(string State, string Label, string Chann
 
 public record VisitorRecordDto(
 	VisitorRowDto Visit, List<VisitorEventDto> Timeline, List<VisitorHostMessageDto> HostMessages, List<VisitorRowDto> PreviousVisits,
-	VisitorInvitationStateDto? Invitation, int VisitCount, bool OptedOut, bool CanBlock, bool CanStrip, bool Blocked);
+	VisitorInvitationStateDto? Invitation, int VisitCount, bool OptedOut, bool CanBlock, bool CanStrip, bool Blocked, VisitorBookingLinkDto? Booking = null);
 
 public record VisitorLogRequest(DateTime? From, DateTime? To, string? Host, byte? Via, string? Outcome, string? Search, int Page = 1, int PageSize = 50);
 
@@ -127,11 +137,21 @@ public record AttendeeBookingDto(long BookingId, string BookingNumber, string Ro
 
 public record AttendeeRowDto(long? AttendeeId, byte Kind, long? MemberUserId, string Name, string? Mobile, string? Company, string? Email, long? VisitId, string? Code, string? StateLabel, bool CanRemove, bool IsBooker, string? WhatsAppUrl);
 
-public record AttendeeListDto(AttendeeBookingDto Booking, List<AttendeeRowDto> Attendees, int Named, int Seats, bool Complete, bool Required, bool WarnOver, string? Warning);
+public record AttendeeListDto(AttendeeBookingDto Booking, List<AttendeeRowDto> Attendees, int Named, int Seats, bool Complete, bool Required, bool WarnOver, string? Warning,
+	int Listed = 0, string RequiredToPay = "soft", bool Confirmed = false);
 
 public record AttendeeInputDto(byte Kind, long? MemberUserId, string? Name, string? Mobile, string? Company, string? Email);
 
-public record SaveAttendeesRequest(List<AttendeeInputDto>? Attendees, string? Channel, bool EmailToo);
+public record SaveAttendeesRequest(List<AttendeeInputDto>? Attendees, string? Channel, bool EmailToo, bool Unknown = false);
+
+/// <summary>Who is coming step: what the wizard needs before the booking exists. Draft = the names typed for the
+/// same room and start on the member's last booking that was never confirmed (a failed or abandoned payment).</summary>
+public record AttendeeSetupDto(string RequiredToPay, bool WarnOverSeats, string BookerName, string? BookerCompany, List<CompanyMemberDto> Members,
+	List<AttendeeInputDto> Draft, long? DraftBookingId);
+
+public record AttendeeCheckRequest(List<AttendeeInputDto>? Attendees, bool Unknown, long? WorkspaceId);
+
+public record AttendeeCheckDto(int Named, int Listed, int Seats, string? Warning);
 
 public record CompanyMemberDto(long UserId, string Name, string? Company);
 

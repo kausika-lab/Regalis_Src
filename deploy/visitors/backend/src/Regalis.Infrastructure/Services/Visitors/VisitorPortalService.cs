@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using ClosedXML.Excel;
@@ -23,7 +24,7 @@ namespace Regalis.Infrastructure.Services.Visitors;
 /// Customer portal (sections 8, 9, 10, 17.2). The member is always the signed-in user (18.1): nothing here takes a
 /// member id, and another member's visit or booking answers 404.
 /// </summary>
-public class VisitorPortalService(VisitorEngine engine, ICurrentUser user) : IVisitorPortalService
+public class VisitorPortalService(VisitorEngine engine, VisitorAttendeeFlow flow, ICurrentUser user) : IVisitorPortalService
 {
 	private Persistence.RegalisDbContext Db => engine.Db;
 	private DateTime Now => engine.Now;
@@ -419,9 +420,20 @@ public class VisitorPortalService(VisitorEngine engine, ICurrentUser user) : IVi
 	}
 
 	// ---- 10 Who is coming to this meeting -----------------------------------------------------------------
+	// Who is coming (15 Dec 2026): the list is first typed in the booking wizard and saved on the PENDING booking; the
+	// guests' visits and invitations are created only when the booking is confirmed (VisitorAttendeeFlow). This screen
+	// is the EDIT screen afterwards: only people newly added are invited.
+
+	private const string BlockedRowMessage = "This guest cannot be added. Please call the front desk.";
 
 	private sealed record BookingInfo(long BookingId, long CustomerId, string BookingNumber, string RoomName, string? Floor, int Seats, DateTime StartUtc, DateTime EndUtc,
 		BookingStatus Status, string TypeCode, string BookedBy, string? Company, int LocationId);
+
+	private sealed record Guest(string Name, string Mobile, string? Company, string Email);
+
+	private sealed record ParsedList(List<long> MemberIds, List<Guest> Guests, int ToFollow);
+
+	private static readonly Regex EmailRx = new(@"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$", RegexOptions.CultureInvariant);
 
 	private async Task<BookingInfo> BookingAsync(long bookingId, bool ownerOnly, CancellationToken ct)
 	{
@@ -448,6 +460,137 @@ public class VisitorPortalService(VisitorEngine engine, ICurrentUser user) : IVi
 	private static string? OverWarning(int named, int seats) =>
 		named > seats ? $"{Word(named)} people for a {Word(seats, true)}-seat room. That is fine if you are bringing chairs — the front desk will be told to expect {Word(named, true)}." : null;
 
+	/// <summary>attendees_required_to_pay: off (the step can be skipped), soft (default: "I don't know everyone yet" lets
+	/// the member continue), hard (at least one person besides the booker). Asking for names switched off = off.</summary>
+	private static string RequiredToPay(VisitorConfig cfg)
+	{
+		if (!cfg.Bool("rooms.requireAttendees"))
+		{
+			return "off";
+		}
+		string v = cfg.Get("rooms.attendeesRequiredToPay").Trim().ToLowerInvariant();
+		return v is "off" or "hard" ? v : "soft";
+	}
+
+	/// <summary>
+	/// Checks every row and reports every problem at once (field attendees[i].name / .mobile / .email). Name 2-120
+	/// characters; a valid 10-digit Indian mobile, stored digits only; an email in a valid format; the same mobile or
+	/// email twice is refused on the second row. A guest on the do-not-admit list is refused on that row only, with
+	/// nothing more said; the owner and managers are alerted. Kind 3 rows are "name to follow" seats.
+	/// </summary>
+	private async Task<ParsedList> ParseAsync(List<AttendeeInputDto> input, string? company, ICollection<string> alreadyOn, CancellationToken ct)
+	{
+		long me = Me;
+		List<ApiError> errors = new();
+		List<long> memberIds = new();
+		List<Guest> guests = new();
+		HashSet<string> mobiles = new();
+		HashSet<string> emails = new(StringComparer.OrdinalIgnoreCase);
+		int follow = 0;
+		company = company?.Trim();
+		for (int i = 0; i < input.Count; i++)
+		{
+			AttendeeInputDto a = input[i];
+			if (a.Kind == (byte)BookingAttendeeKind.Member)
+			{
+				if (!a.MemberUserId.HasValue || a.MemberUserId == me || memberIds.Contains(a.MemberUserId.Value))
+				{
+					continue;
+				}
+				bool sameCompany = !string.IsNullOrEmpty(company) && await engine.Members().AnyAsync(u => u.UserId == a.MemberUserId.Value && u.CompanyName != null && u.CompanyName.Trim() == company, ct);
+				if (!sameCompany)
+				{
+					errors.Add(new ApiError("VALIDATION_ERROR", "Members are picked from your own company. Add anybody else as a guest.", $"attendees[{i}]"));
+					continue;
+				}
+				memberIds.Add(a.MemberUserId.Value);
+				continue;
+			}
+			if (a.Kind == (byte)BookingAttendeeKind.ToFollow)
+			{
+				follow++;
+				continue;
+			}
+			string name = (a.Name ?? "").Trim();
+			string emailRaw = (a.Email ?? "").Trim();
+			if (name.Length == 0 && string.IsNullOrWhiteSpace(a.Mobile) && emailRaw.Length == 0 && string.IsNullOrWhiteSpace(a.Company))
+			{
+				continue;
+			}
+			bool bad = false;
+			void Err(string field, string message)
+			{
+				errors.Add(new ApiError("VALIDATION_ERROR", message, $"attendees[{i}].{field}"));
+				bad = true;
+			}
+			if (name.Length == 0)
+			{
+				Err("name", "Please give each guest a name.");
+			}
+			else if (name.Length < 2)
+			{
+				Err("name", "A name needs at least 2 characters.");
+			}
+			else if (name.Length > 120)
+			{
+				Err("name", "A name can be up to 120 characters.");
+			}
+			string? mobile = VisitorEngine.NormaliseMobile(a.Mobile);
+			if (mobile == null)
+			{
+				Err("mobile", string.IsNullOrWhiteSpace(a.Mobile) ? "A mobile number is needed: it is how the front desk finds them." : "That is not a valid 10-digit Indian mobile number.");
+			}
+			else if (!mobiles.Add(mobile))
+			{
+				Err("mobile", "That number is already on this list.");
+			}
+			if (emailRaw.Length == 0)
+			{
+				Err("email", "An email address is needed: the invitation is sent there.");
+			}
+			else if (emailRaw.Length > 160 || !EmailRx.IsMatch(emailRaw))
+			{
+				Err("email", "That does not look like an email address.");
+			}
+			else if (!emails.Add(emailRaw))
+			{
+				Err("email", "That email is already on this list.");
+			}
+			if (!bad && mobile != null && !alreadyOn.Contains(mobile) && await engine.BlockedAsync(mobile, ct))
+			{
+				await engine.BlockAlertAsync(mobile, "a meeting room attendee list (customer portal)", ct);
+				Err("mobile", BlockedRowMessage);
+			}
+			if (!bad)
+			{
+				guests.Add(new Guest(name, mobile!, VisitorEngine.Clip(a.Company, 120), emailRaw));
+			}
+		}
+		if (errors.Count > 0)
+		{
+			throw new AppValidationException(errors);
+		}
+		return new ParsedList(memberIds, guests, follow);
+	}
+
+	/// <summary>The gate on "Continue to payment" (and on saving the list on a pending booking).</summary>
+	private static void Gate(string rule, ParsedList p, bool unknown)
+	{
+		int beyond = p.MemberIds.Count + p.Guests.Count;
+		if (beyond > 0 || rule == "off")
+		{
+			return;
+		}
+		if (rule == "hard")
+		{
+			throw Field("attendees", "Name at least one person besides you before you pay.");
+		}
+		if (!unknown && p.ToFollow == 0)
+		{
+			throw Field("attendees", "Name at least one person besides you, or tick \"I don't know everyone yet\".");
+		}
+	}
+
 	public async Task<AttendeeListDto> AttendeesAsync(long bookingId, CancellationToken ct = default)
 	{
 		BookingInfo b = await BookingAsync(bookingId, false, ct);
@@ -461,21 +604,31 @@ public class VisitorPortalService(VisitorEngine engine, ICurrentUser user) : IVi
 		List<AttendeeRowDto> list = new() { new AttendeeRowDto(null, (byte)BookingAttendeeKind.Member, b.CustomerId, b.BookedBy, null, b.Company, null, null, null, null, false, true, null) };
 		foreach (BookingAttendee a in rows)
 		{
+			if (a.Kind == BookingAttendeeKind.ToFollow)
+			{
+				list.Add(new AttendeeRowDto(a.AttendeeId, (byte)a.Kind, null, $"Guest {list.Count + 1} — name to follow", null, null, null, null, null, null, owner, false, null));
+				continue;
+			}
 			VisitorVisit? v = a.VisitId.HasValue ? visits.GetValueOrDefault(a.VisitId.Value) : null;
 			string? wa = owner && v != null && v.State == VisitState.Expected && invs.TryGetValue(v.VisitId, out VisitorInvitation? inv) ? await engine.WhatsAppLinkAsync(v, inv, b.BookedBy, ct) : null;
 			list.Add(new AttendeeRowDto(a.AttendeeId, (byte)a.Kind, a.MemberUserId, a.FullName, a.Kind == BookingAttendeeKind.Guest && owner ? a.MobileNumber : null, a.Company,
 				owner ? a.Email : null, a.VisitId, v?.Code, v == null ? null : VisitorEngine.StateLabel(v.State), owner && (v == null || !v.ArrivedUtc.HasValue), false, wa));
 		}
 		int seats = Math.Max(b.Seats, 1);
-		int named = list.Count;
+		int follow = rows.Count(a => a.Kind == BookingAttendeeKind.ToFollow);
+		int listed = list.Count;
+		int named = listed - follow;
+		bool warn = cfg.Bool("rooms.warnOverSeats");
 		return new AttendeeListDto(new AttendeeBookingDto(b.BookingId, b.BookingNumber, b.RoomName, b.Floor, b.StartUtc, b.EndUtc, seats, b.BookedBy, owner,
 				b.Status is BookingStatus.Cancelled or BookingStatus.Expired or BookingStatus.NoShow),
-			list, named, seats, named >= seats, cfg.Bool("rooms.requireAttendees"), cfg.Bool("rooms.warnOverSeats"), cfg.Bool("rooms.warnOverSeats") ? OverWarning(named, seats) : null);
+			list, named, seats, follow == 0, cfg.Bool("rooms.requireAttendees"), warn, warn ? OverWarning(listed, seats) : null,
+			listed, RequiredToPay(cfg), b.Status is BookingStatus.Confirmed or BookingStatus.CheckedIn);
 	}
 
 	/// <summary>
-	/// 17.2: replaces the list. New guests get a visit (Expected) and an invitation, removed guests' visits are cancelled,
-	/// unchanged rows are left alone. Over the seat count is a warning, never a refusal (10.3).
+	/// 17.2: replaces the list. On a PENDING booking (the wizard, at payment) the rows are only saved: no visit, no
+	/// message. On a confirmed booking new guests get a visit (Expected) and an invitation, removed guests' visits are
+	/// cancelled, unchanged rows are left alone and never messaged again. Over the seat count is a warning, never a refusal.
 	/// </summary>
 	public async Task<(AttendeeListDto List, string Message)> SaveAttendeesAsync(long bookingId, SaveAttendeesRequest r, CancellationToken ct = default)
 	{
@@ -485,67 +638,23 @@ public class VisitorPortalService(VisitorEngine engine, ICurrentUser user) : IVi
 		{
 			throw new BusinessRuleException("This booking is over or cancelled, so its list cannot change.", "VISITOR_BOOKING_CLOSED");
 		}
-		List<AttendeeInputDto> input = r.Attendees ?? new();
-		List<(string Name, string Mobile, string? Company, string? Email)> guests = new();
-		List<long> memberIds = new();
-		string? company = b.Company?.Trim();
-		for (int i = 0; i < input.Count; i++)
-		{
-			AttendeeInputDto a = input[i];
-			if (a.Kind == (byte)BookingAttendeeKind.Member)
-			{
-				if (!a.MemberUserId.HasValue || a.MemberUserId == me || memberIds.Contains(a.MemberUserId.Value))
-				{
-					continue;
-				}
-				bool sameCompany = !string.IsNullOrEmpty(company) && await engine.Members().AnyAsync(u => u.UserId == a.MemberUserId.Value && u.CompanyName != null && u.CompanyName.Trim() == company, ct);
-				if (!sameCompany)
-				{
-					throw Field($"attendees[{i}]", "Members are picked from your own company. Add anybody else as a guest.");
-				}
-				memberIds.Add(a.MemberUserId.Value);
-				continue;
-			}
-			string? name = VisitorEngine.Clip(a.Name, 120);
-			string? mobile = VisitorEngine.NormaliseMobile(a.Mobile);
-			if (name == null && string.IsNullOrWhiteSpace(a.Mobile))
-			{
-				continue;
-			}
-			if (name == null)
-			{
-				throw Field($"attendees[{i}].name", "Please give each guest a name.");
-			}
-			if (mobile == null)
-			{
-				throw Field($"attendees[{i}].mobile", string.IsNullOrWhiteSpace(a.Mobile)
-					? "A mobile number is how the front desk will find them. It is the one thing that cannot be left out."
-					: "That does not look like a mobile number.");
-			}
-			if (guests.Any(g => g.Mobile == mobile))
-			{
-				throw Field($"attendees[{i}].mobile", "The same mobile number is on two guests.");
-			}
-			guests.Add((name, mobile, VisitorEngine.Clip(a.Company, 120), VisitorEngine.Clip(a.Email, 160)));
-		}
+		bool pending = b.Status == BookingStatus.Pending;
+		VisitorConfig cfg = await engine.ConfigAsync(ct);
 		List<BookingAttendee> current = await Db.Set<BookingAttendee>().Where(a => a.BookingId == bookingId && a.RemovedUtc == null).ToListAsync(ct);
+		List<string> on = current.Where(c => c.Kind == BookingAttendeeKind.Guest && c.MobileNumber != null).Select(c => c.MobileNumber!).ToList();
+		ParsedList p = await ParseAsync(r.Attendees ?? new(), b.Company, on, ct);
+		if (pending)
+		{
+			Gate(RequiredToPay(cfg), p, r.Unknown);
+		}
 		List<long> currentVisitIds = current.Where(a => a.VisitId.HasValue).Select(a => a.VisitId!.Value).ToList();
 		Dictionary<long, VisitorVisit> visits = await Db.Set<VisitorVisit>().Where(v => currentVisitIds.Contains(v.VisitId)).ToDictionaryAsync(v => v.VisitId, ct);
-		List<(string Name, string Mobile, string? Company, string? Email)> added = guests.Where(g => !current.Any(c => c.Kind == BookingAttendeeKind.Guest && c.MobileNumber == g.Mobile)).ToList();
-		foreach (var g in added)
-		{
-			if (await engine.BlockedAsync(g.Mobile, ct))
-			{
-				await engine.BlockAlertAsync(g.Mobile, "a meeting room attendee list (customer portal)", ct);
-				throw new ConflictException(BlockedMessage, "VISITOR_NOT_SENT");
-			}
-		}
 		User member = await MemberAsync(ct);
 		DateTime now = Now;
 		// Removed rows.
-		foreach (BookingAttendee c in current)
+		foreach (BookingAttendee c in current.Where(c => c.Kind != BookingAttendeeKind.ToFollow))
 		{
-			bool keep = c.Kind == BookingAttendeeKind.Member ? memberIds.Contains(c.MemberUserId ?? 0) : guests.Any(g => g.Mobile == c.MobileNumber);
+			bool keep = c.Kind == BookingAttendeeKind.Member ? p.MemberIds.Contains(c.MemberUserId ?? 0) : p.Guests.Any(g => g.Mobile == c.MobileNumber);
 			if (keep)
 			{
 				continue;
@@ -564,10 +673,20 @@ public class VisitorPortalService(VisitorEngine engine, ICurrentUser user) : IVi
 				engine.Event(v.VisitId, "cancelled", null, member.FullName, "Removed from the attendee list. Nothing was sent to the guest.", byMember: me);
 			}
 		}
+		// "Name to follow" seats: as many as the list now has.
+		List<BookingAttendee> follow = current.Where(c => c.Kind == BookingAttendeeKind.ToFollow).OrderBy(c => c.AttendeeId).ToList();
+		foreach (BookingAttendee c in follow.Skip(p.ToFollow))
+		{
+			c.RemovedUtc = now;
+		}
+		for (int i = follow.Count; i < p.ToFollow; i++)
+		{
+			Db.Set<BookingAttendee>().Add(new BookingAttendee { BookingId = bookingId, Kind = BookingAttendeeKind.ToFollow, FullName = VisitorAttendeeFlow.FollowName, AddedUtc = now });
+		}
 		// Unchanged guests: details follow what the member typed, until they arrive.
 		foreach (BookingAttendee c in current.Where(c => c.RemovedUtc == null && c.Kind == BookingAttendeeKind.Guest))
 		{
-			var g = guests.First(x => x.Mobile == c.MobileNumber);
+			Guest g = p.Guests.First(x => x.Mobile == c.MobileNumber);
 			VisitorVisit? v = c.VisitId.HasValue ? visits.GetValueOrDefault(c.VisitId.Value) : null;
 			if (c.FullName != g.Name || c.Company != g.Company || c.Email != g.Email)
 			{
@@ -592,65 +711,82 @@ public class VisitorPortalService(VisitorEngine engine, ICurrentUser user) : IVi
 			}
 		}
 		// New members: no visit; they are already allowed in (10.2).
-		Dictionary<long, User> users = await Db.Users.AsNoTracking().Where(u => memberIds.Contains(u.UserId)).ToDictionaryAsync(u => u.UserId, ct);
-		foreach (long id in memberIds.Where(id => !current.Any(c => c.Kind == BookingAttendeeKind.Member && c.MemberUserId == id)))
+		Dictionary<long, User> users = await Db.Users.AsNoTracking().Where(u => p.MemberIds.Contains(u.UserId)).ToDictionaryAsync(u => u.UserId, ct);
+		foreach (long id in p.MemberIds.Where(id => !current.Any(c => c.Kind == BookingAttendeeKind.Member && c.MemberUserId == id)))
 		{
 			User u = users[id];
 			Db.Set<BookingAttendee>().Add(new BookingAttendee { BookingId = bookingId, Kind = BookingAttendeeKind.Member, MemberUserId = id, FullName = u.FullName, Company = u.CompanyName, AddedUtc = now });
 		}
-		await Db.SaveChangesAsync(ct);
-		// New guests: a visit each, in Expected, and an invitation.
-		List<Visitor> people = new();
-		foreach (var g in added)
+		// New guests: a row with no visit yet. The visit and the invitation come with the confirmation.
+		foreach (Guest g in p.Guests.Where(g => !current.Any(c => c.Kind == BookingAttendeeKind.Guest && c.MobileNumber == g.Mobile)))
 		{
-			people.Add(await engine.PersonAsync(g.Mobile, g.Name, g.Company, g.Email, ct));
+			Db.Set<BookingAttendee>().Add(new BookingAttendee { BookingId = bookingId, Kind = BookingAttendeeKind.Guest, FullName = g.Name, MobileNumber = g.Mobile,
+				Company = g.Company, Email = g.Email, AddedUtc = now });
 		}
-		List<VisitorVisit> fresh = new();
-		for (int i = 0; i < added.Count; i++)
-		{
-			VisitorVisit v = engine.NewVisit(people[i], b.LocationId, VisitRegisteredVia.Attendees, VisitState.Expected, VisitHostKind.MeetingRoom, b.CustomerId, VisitPurpose.Meeting, VisitorEngine.IstDate(b.StartUtc));
-			v.VisitorEmail = added[i].Email;
-			v.BookingId = bookingId;
-			v.RegisteredByMemberId = me;
-			v.ExpectedUtc = b.StartUtc;
-			v.ExpectedUntilUtc = b.EndUtc;
-			fresh.Add(v);
-		}
-		await engine.SaveAsync(ct);
-		List<string> links = new();
-		bool anyOptedOut = false;
-		for (int i = 0; i < fresh.Count; i++)
-		{
-			VisitorVisit v = fresh[i];
-			Db.Set<BookingAttendee>().Add(new BookingAttendee { BookingId = bookingId, Kind = BookingAttendeeKind.Guest, FullName = v.VisitorName, MobileNumber = v.VisitorMobile,
-				Company = v.VisitorCompany, Email = v.VisitorEmail, VisitId = v.VisitId, AddedUtc = now });
-			engine.Event(v.VisitId, "registered", null, member.FullName, $"On the attendee list for {b.RoomName}, {VisitorEngine.IstDateText(v.VisitDate)} at {VisitorEngine.IstTime(b.StartUtc)}.", byMember: me);
-			VisitorInvitation inv = await engine.InvitationAsync(v, r.Channel ?? "whatsapp", r.EmailToo, ct);
-			await Db.SaveChangesAsync(ct);
-			var (_, _, optedOut) = await engine.SendInvitationAsync(v, inv, member.FullName, ct);
-			anyOptedOut |= optedOut;
-		}
-		// The one flag written back for the booking (20.1), in its side table.
-		int named = 1 + memberIds.Count + guests.Count;
-		int seats = Math.Max(b.Seats, 1);
-		BookingAttendeeStatus? s = await Db.Set<BookingAttendeeStatus>().FirstOrDefaultAsync(x => x.BookingId == bookingId, ct);
-		if (s == null)
-		{
-			s = new BookingAttendeeStatus { BookingId = bookingId };
-			Db.Set<BookingAttendeeStatus>().Add(s);
-		}
-		s.NamedCount = named;
-		s.Seats = seats;
-		s.IsComplete = named >= seats;
+		BookingAttendeeStatus s = await flow.StatusAsync(bookingId, b.Seats, ct);
+		// Names given in the wizard: the one-time "who is coming" prompt after booking is not needed.
 		s.PromptedUtc ??= now;
-		s.UpdatedUtc = now;
 		await Db.SaveChangesAsync(ct);
+		int invited = 0;
+		bool anyOptedOut = false;
+		if (!pending)
+		{
+			(invited, anyOptedOut) = await flow.MaterialiseAsync(bookingId, r.Channel ?? "whatsapp", r.EmailToo, ct);
+		}
 		engine.Signal.Bump();
 		AttendeeListDto list = await AttendeesAsync(bookingId, ct);
-		string message = anyOptedOut ? "Saved. " + OptedOutMessage
+		string message = pending ? "Saved with your booking. Nobody is told anything until the booking is confirmed."
+			: anyOptedOut ? "Saved. " + OptedOutMessage
 			: list.Warning != null ? "Saved. " + list.Warning
-			: fresh.Count > 0 ? $"Saved. {Word(fresh.Count)} new guest{(fresh.Count == 1 ? " is" : "s are")} on the arrivals list." : "Saved.";
+			: invited > 0 ? $"Saved. {Word(invited)} new guest{(invited == 1 ? " is" : "s are")} on the arrivals list." : "Saved.";
 		return (list, message);
+	}
+
+	/// <summary>The Who is coming step of the booking wizard, before any booking exists.</summary>
+	public async Task<AttendeeSetupDto> AttendeeSetupAsync(long? workspaceId, DateTime? startUtc, CancellationToken ct = default)
+	{
+		long me = Me;
+		VisitorConfig cfg = await engine.ConfigAsync(ct);
+		User m = await MemberAsync(ct);
+		List<CompanyMemberDto> members = await CompanyMembersAsync(ct);
+		List<AttendeeInputDto> draft = new();
+		long? draftId = null;
+		if (workspaceId.HasValue && startUtc.HasValue)
+		{
+			DateTime start = DateTime.SpecifyKind(startUtc.Value.ToUniversalTime(), DateTimeKind.Utc);
+			DateTime since = Now.AddHours(-24);
+			// Names typed for this room and start on a try that was never confirmed (abandoned, failed wallet payment,
+			// pay later refused): offered back so a retry does not mean retyping.
+			draftId = await Db.Bookings.AsNoTracking()
+				.Where(x => x.CustomerId == me && x.WorkspaceId == workspaceId.Value && x.StartUtc == start && x.CreatedDate >= since
+					&& (x.Status == BookingStatus.Pending || x.Status == BookingStatus.Expired || x.Status == BookingStatus.Cancelled)
+					&& Db.Set<BookingAttendee>().Any(a => a.BookingId == x.BookingId && a.RemovedUtc == null)
+					&& !Db.Set<BookingAttendee>().Any(a => a.BookingId == x.BookingId && a.VisitId != null))
+				.OrderByDescending(x => x.BookingId).Select(x => (long?)x.BookingId).FirstOrDefaultAsync(ct);
+			if (draftId.HasValue)
+			{
+				draft = await Db.Set<BookingAttendee>().AsNoTracking().Where(a => a.BookingId == draftId.Value && a.RemovedUtc == null).OrderBy(a => a.AttendeeId)
+					.Select(a => new AttendeeInputDto((byte)a.Kind, a.MemberUserId, a.Kind == BookingAttendeeKind.ToFollow ? null : a.FullName, a.MobileNumber, a.Company, a.Email)).ToListAsync(ct);
+			}
+		}
+		return new AttendeeSetupDto(RequiredToPay(cfg), cfg.Bool("rooms.warnOverSeats"), m.FullName, m.CompanyName, members, draft, draftId);
+	}
+
+	/// <summary>"Continue to payment": checks the rows, saves nothing.</summary>
+	public async Task<AttendeeCheckDto> CheckAttendeesAsync(AttendeeCheckRequest r, CancellationToken ct = default)
+	{
+		VisitorConfig cfg = await engine.ConfigAsync(ct);
+		User m = await MemberAsync(ct);
+		ParsedList p = await ParseAsync(r.Attendees ?? new(), m.CompanyName, Array.Empty<string>(), ct);
+		Gate(RequiredToPay(cfg), p, r.Unknown);
+		int seats = 1;
+		if (r.WorkspaceId.HasValue)
+		{
+			seats = Math.Max(1, await Db.Workspaces.AsNoTracking().Where(w => w.WorkspaceId == r.WorkspaceId.Value).Select(w => w.Capacity).FirstOrDefaultAsync(ct));
+		}
+		int named = 1 + p.MemberIds.Count + p.Guests.Count;
+		int listed = named + p.ToFollow;
+		return new AttendeeCheckDto(named, listed, seats, cfg.Bool("rooms.warnOverSeats") ? OverWarning(listed, seats) : null);
 	}
 
 	public async Task<List<CompanyMemberDto>> CompanyMembersAsync(CancellationToken ct = default)
@@ -671,14 +807,14 @@ public class VisitorPortalService(VisitorEngine engine, ICurrentUser user) : IVi
 		long me = Me;
 		long? last = await (from a in Db.Set<BookingAttendee>().AsNoTracking()
 			join x in Db.Bookings.AsNoTracking() on a.BookingId equals x.BookingId
-			where x.CustomerId == me && x.BookingId != bookingId && a.RemovedUtc == null && a.FullName != VisitorRetention.Removed
+			where x.CustomerId == me && x.BookingId != bookingId && a.RemovedUtc == null && a.FullName != VisitorRetention.Removed && a.Kind != BookingAttendeeKind.ToFollow
 			orderby x.StartUtc descending
 			select (long?)x.BookingId).FirstOrDefaultAsync(ct);
 		if (!last.HasValue)
 		{
 			return new();
 		}
-		return await Db.Set<BookingAttendee>().AsNoTracking().Where(a => a.BookingId == last.Value && a.RemovedUtc == null).OrderBy(a => a.Kind).ThenBy(a => a.AttendeeId)
+		return await Db.Set<BookingAttendee>().AsNoTracking().Where(a => a.BookingId == last.Value && a.RemovedUtc == null && a.Kind != BookingAttendeeKind.ToFollow).OrderBy(a => a.Kind).ThenBy(a => a.AttendeeId)
 			.Select(a => new AttendeeInputDto((byte)a.Kind, a.MemberUserId, a.FullName, a.MobileNumber, a.Company, a.Email)).ToListAsync(ct);
 	}
 

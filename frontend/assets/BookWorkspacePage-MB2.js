@@ -24,6 +24,7 @@ import {
 import { a as ae, i as Ne, b as k, p as se } from "./bookings-DrKATIWm.js";
 import { OfferPicker as RGofferPicker, applyBookingOffers as RGapplyOffers } from "./OffersKit-OF1.js";
 import { applyBookingCoupon as RGapplyCoupon } from "./CouponsKit-CP1.js";
+import { WhoIsComing as RGwho, saveAttendeeDraft as RGwhoSave, emptyWho as RGwhoEmpty } from "./VisitorWho-VS2.js"; // visitors kit: Who is coming
 /* offers kit: put the chosen offers on the held booking(s) before paying. If the server refuses
    (the offer ended or no longer applies) the holds are released, so the slot is free to book again. */
 /* admin-booking kit (27 Nov 2026): Admin > Bookings > New booking renders this page with
@@ -485,6 +486,11 @@ function Ee(RGprops) {
      hour, at the start times the server's meeting-room grid offers (opening time, then every hour plus
      the gap kept free between bookings). Every other type is unchanged. */
   const isMR = /^MEETING_ROOM$/i.test(T.find((t) => String(t.workspaceTypeId) === v)?.typeCode ?? "");
+  /* visitors kit (Who is coming): customer meeting room bookings name their people between the room and Review & pay.
+     The list lives here, so Back from Review & pay and Change dates keep it. Nothing else changes. */
+  const [RGwhoList, setRGwhoList] = a.useState(RGwhoEmpty);
+  const RGwhoHeld = a.useRef(null);
+  const RGwhoOn = isMR && !RGadm;
   a.useEffect(() => {
     isMR && A !== b && q(b);
   }, [isMR, b, A]);
@@ -710,7 +716,7 @@ function Ee(RGprops) {
     if (W) {
       try {
         J(await k.quote(t.workspaceId, i, m));
-        r("pay");
+        r(RGwhoOn ? "who" : "pay");
       } catch (s) {
         (o.error(s instanceof y ? s.message : "Could not price the booking."),
           $(null));
@@ -787,9 +793,29 @@ function Ee(RGprops) {
     if (!d || !i) return;
     N(method);
     try {
-      const t = await (RGadm ? RGob(RGcid).hold : k.hold)(d.workspaceId, i, m);
-      await RGwithOffers([t.bookingId], RGoffer, RGcid);
+      let t;
+      if (RGwhoOn) {
+        /* visitors kit: the names go on the PENDING booking, then it is confirmed; the API creates the guests'
+           visitor records and invitations on confirmation. A retry after a failed wallet payment reuses the hold
+           (and the names on it) while it is still held. */
+        const h0 = RGwhoHeld.current;
+        const reuse = !!h0 && h0.ws === d.workspaceId && h0.start === i && h0.min === m && Date.now() - h0.at < 8 * 6e4;
+        t = reuse ? { bookingId: h0.id } : await k.hold(d.workspaceId, i, m);
+        RGwhoHeld.current = null;
+        try {
+          await RGwhoSave(t.bookingId, RGwhoList);
+        } catch (err) {
+          try { await Be.cancel(t.bookingId, "The attendee list could not be saved"); } catch (e2) {}
+          throw err;
+        }
+        await RGwithOffers([t.bookingId], RGoffer, RGcid);
+        if (method === "wallet") RGwhoHeld.current = { id: t.bookingId, ws: d.workspaceId, start: i, min: m, at: reuse ? h0.at : Date.now() };
+      } else {
+        t = await (RGadm ? RGob(RGcid).hold : k.hold)(d.workspaceId, i, m);
+        await RGwithOffers([t.bookingId], RGoffer, RGcid);
+      }
       F(await settle(t.bookingId, method));
+      RGwhoHeld.current = null;
       r("done");
     } catch (t) {
       (await V(t)) || o.error(t instanceof y ? t.message : (RGadm ? "Could not create the booking." : "Payment failed."));
@@ -950,8 +976,9 @@ function Ee(RGprops) {
     : [
         { key: "when", label: isM ? "1 · Term & start date" : "1 · Date, type & time" },
         { key: "workspace", label: "2 · Pick a workspace" },
-        { key: "pay", label: "3 · Review & pay" },
-        { key: "done", label: "4 · Confirmed" },
+        ...(RGwhoOn
+          ? [{ key: "who", label: "3 · Who is coming" }, { key: "pay", label: "4 · Review & pay" }, { key: "done", label: "5 · Confirmed" }]
+          : [{ key: "pay", label: "3 · Review & pay" }, { key: "done", label: "4 · Confirmed" }]),
       ];
   const Z = isCustom && cDone ? 1 : X.findIndex((t) => t.key === f);
   const payTotal = RGoffer
@@ -981,6 +1008,7 @@ function Ee(RGprops) {
     J(null);
     setVoPlan(null);
     setVoDone(null);
+    setRGwhoList(RGwhoEmpty());
     r("when");
     I();
   };
@@ -1564,6 +1592,15 @@ function Ee(RGprops) {
           }),
         }),
 
+      f === "who" &&
+        RGwhoOn &&
+        d &&
+        e.jsx(C, {
+          title: "Who is coming",
+          actions: e.jsx(h, { variant: "ghost", onClick: () => r("workspace"), children: "Back" }),
+          children: e.jsx(RGwho, { room: d, startUtc: i, value: RGwhoList, onChange: setRGwhoList, onContinue: () => r("pay") }),
+        }),
+
       f === "pay" &&
         !isVO &&
         n &&
@@ -1572,7 +1609,7 @@ function Ee(RGprops) {
           title: RGadm ? "Review & confirm" : "Review & pay",
           actions: e.jsx(h, {
             variant: "ghost",
-            onClick: () => r("workspace"),
+            onClick: () => r(RGwhoOn ? "who" : "workspace"),
             children: "Back",
           }),
           children: e.jsxs("div", {

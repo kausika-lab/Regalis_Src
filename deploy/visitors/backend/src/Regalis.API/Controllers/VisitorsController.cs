@@ -190,6 +190,15 @@ public class VisitorsPortalController(IVisitorPortalService visitors) : ApiContr
 
 	[HttpGet("bookings/{id:long}/attendees/last")]
 	public async Task<IActionResult> LastAttendees(long id, CancellationToken ct) => OkEnvelope(await visitors.LastAttendeesAsync(id, ct));
+
+	/// <summary>Who is coming step of the booking wizard: the rule, the colleagues, and any names kept from an unpaid try.</summary>
+	[HttpGet("visitors/attendee-setup")]
+	public async Task<IActionResult> AttendeeSetup([FromQuery] long? workspaceId, [FromQuery] DateTime? startUtc, CancellationToken ct) =>
+		OkEnvelope(await visitors.AttendeeSetupAsync(workspaceId, startUtc, ct));
+
+	/// <summary>Checks the rows typed in the wizard; nothing is saved (the names are saved on the pending booking at payment).</summary>
+	[HttpPost("visitors/attendees/check")]
+	public async Task<IActionResult> CheckAttendees(AttendeeCheckRequest request, CancellationToken ct) => OkEnvelope(await visitors.CheckAttendeesAsync(request, ct));
 }
 
 /// <summary>

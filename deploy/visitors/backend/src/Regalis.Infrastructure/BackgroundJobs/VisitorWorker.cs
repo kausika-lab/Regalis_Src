@@ -21,11 +21,13 @@ namespace Regalis.Infrastructure.BackgroundJobs;
 ///  - at the no-show time (8 PM by default) Expected visits for today, and any left from earlier days, become NoShow;
 ///    the host is told once (14) unless that message is switched off;
 ///  - at the close time (midnight by default) anybody still Arrived is closed as Unclosed with no leaving time;
-///  - meeting room attendee lists: one reminder the evening before and one two hours before, only when short (10.5);
+///  - meeting room attendee lists: one reminder the evening before and one two hours before, only while the list still
+///    has "name to follow" rows (Who is coming, 15 Dec 2026);
+///  - Who is coming safety net: guests of a confirmed booking get their visits; guests of a cancelled one are cancelled;
 ///  - once a day: retention stripping (15.1), the weekly sweep of old reception tokens, visit counts recalculated.
 /// Nothing here changes a booking.
 /// </summary>
-public class VisitorJobs(RegalisDbContext db, VisitorEngine engine, ILogger<VisitorJobs> logger)
+public class VisitorJobs(RegalisDbContext db, VisitorEngine engine, VisitorAttendeeFlow flow, ILogger<VisitorJobs> logger)
 {
 	private static DateTime _lastDaily = DateTime.MinValue;
 
@@ -36,6 +38,7 @@ public class VisitorJobs(RegalisDbContext db, VisitorEngine engine, ILogger<Visi
 		await Step("noshow", () => NoShowAsync(ct));
 		await Step("close", () => CloseAsync(ct));
 		await Step("reminders", () => AttendeeRemindersAsync(ct));
+		await Step("attendees", () => flow.SweepAsync(ct));
 		if (_lastDaily.Date != IstClock.ToIst(Now).Date && IstClock.ToIst(Now).Hour >= 2)
 		{
 			_lastDaily = IstClock.ToIst(Now);
@@ -161,6 +164,9 @@ public class VisitorJobs(RegalisDbContext db, VisitorEngine engine, ILogger<Visi
 		}
 		List<long> ids = bookings.Select(b => b.BookingId).ToList();
 		Dictionary<long, int> named = await engine.AttendeeCountsAsync(ids, ct);
+		Dictionary<long, int> toFollow = (await db.Set<BookingAttendee>().AsNoTracking()
+			.Where(a => ids.Contains(a.BookingId) && a.RemovedUtc == null && a.Kind == BookingAttendeeKind.ToFollow).Select(a => a.BookingId).ToListAsync(ct))
+			.GroupBy(x => x).ToDictionary(g => g.Key, g => g.Count());
 		Dictionary<long, BookingAttendeeStatus> status = await db.Set<BookingAttendeeStatus>().Where(s => ids.Contains(s.BookingId)).ToDictionaryAsync(s => s.BookingId, ct);
 		TimeSpan eveAt = cfg.Time("rooms.eveReminderAt");
 		int lateHours = cfg.Int("rooms.lateReminderHours", 1, 12);
@@ -169,7 +175,9 @@ public class VisitorJobs(RegalisDbContext db, VisitorEngine engine, ILogger<Visi
 		{
 			int seats = Math.Max(b.Capacity, 1);
 			int n = named.GetValueOrDefault(b.BookingId, 1);
-			if (n >= seats)
+			int follow = toFollow.GetValueOrDefault(b.BookingId);
+			// Only while names are still to follow; a list with every row named gets no reminder at all.
+			if (follow == 0)
 			{
 				continue;
 			}
@@ -204,7 +212,7 @@ public class VisitorJobs(RegalisDbContext db, VisitorEngine engine, ILogger<Visi
 				UserId = b.CustomerId,
 				Audience = NotificationAudience.SingleUser,
 				Title = "Your attendee list is incomplete",
-				Message = $"{b.WorkspaceName}, {when}: {n} of {seats} named. Add the names so the desk can find your guests — or leave the seats empty if nobody else is coming.",
+				Message = $"{b.WorkspaceName}, {when}: {n} of {n + follow} named. Add the names still to follow so the desk can find your guests.",
 				Category = NotificationCategory.MeetingRoom,
 				Priority = NotificationPriority.Normal,
 				ReferenceType = "VisitorAttendees",

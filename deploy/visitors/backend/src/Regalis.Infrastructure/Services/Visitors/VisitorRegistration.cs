@@ -19,6 +19,9 @@ public static class VisitorRegistration
 		services.AddScoped<IVisitorAdminService, VisitorAdminService>();
 		services.AddScoped<IVisitorPublicService, VisitorPublicService>();
 		services.AddScoped<IVisitorPortalService, VisitorPortalService>();
+		services.AddScoped<VisitorAttendeeFlow>();
+		// Who is coming: the BOOKING CONFIRMED hook. Added to the DbContext in DependencyInjection.AddInterceptors.
+		services.AddScoped<Regalis.Infrastructure.Persistence.Interceptors.VisitorBookingInterceptor>();
 		services.AddScoped<VisitorJobs>();
 		services.AddHostedService<VisitorWorker>();
 		return services;

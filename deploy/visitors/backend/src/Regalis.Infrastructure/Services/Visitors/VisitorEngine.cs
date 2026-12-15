@@ -60,6 +60,8 @@ public sealed class VisitorConfig
 		["rooms.warnOverSeats"] = "true",
 		["rooms.eveReminderAt"] = "18:00",
 		["rooms.lateReminderHours"] = "2",
+		// Who is coming: off = the step can be skipped; soft = "I don't know everyone yet" lets them pay; hard = one name besides the booker.
+		["rooms.attendeesRequiredToPay"] = "soft",
 		// 12.5 Messages (section 14)
 		["msg.arrival"] = "true",
 		["msg.noShow"] = "true",
@@ -487,6 +489,7 @@ public class VisitorEngine(RegalisDbContext db, IDateTimeProvider clock, Visitor
 	public static string EventLabel(string kind) => kind switch
 	{
 		"registered" => "Registered",
+		"added_to_list" => "Added to the attendee list",
 		"invitation_sent" => "Invitation prepared",
 		"invitation_opened" => "Invitation opened",
 		"invitation_confirmed" => "Invitation confirmed",
@@ -615,7 +618,7 @@ public class VisitorEngine(RegalisDbContext db, IDateTimeProvider clock, Visitor
 		var rooms = await (from b in db.Bookings.IgnoreQueryFilters().AsNoTracking()
 			join w in db.Workspaces.IgnoreQueryFilters().AsNoTracking() on b.WorkspaceId equals w.WorkspaceId
 			where bookingIds.Contains(b.BookingId)
-			select new { b.BookingId, w.WorkspaceName, w.Capacity }).ToDictionaryAsync(x => x.BookingId, ct);
+			select new { b.BookingId, b.BookingNumber, w.WorkspaceName, w.Capacity }).ToDictionaryAsync(x => x.BookingId, ct);
 		Dictionary<long, int> named = await AttendeeCountsAsync(bookingIds, ct);
 		Dictionary<long, string> where = withWhere
 			? await WhereAsync(visits.Where(v => v.HostKind == VisitHostKind.Member && v.HostMemberId.HasValue).Select(v => v.HostMemberId!.Value), ct)
@@ -627,9 +630,11 @@ public class VisitorEngine(RegalisDbContext db, IDateTimeProvider clock, Visitor
 			string? room = null;
 			string? bookedBy = null;
 			string? attendeeInfo = null;
+			string? bookingNumber = null;
 			if (v.BookingId.HasValue && rooms.TryGetValue(v.BookingId.Value, out var r))
 			{
 				room = r.WorkspaceName;
+				bookingNumber = r.BookingNumber;
 				bookedBy = host;
 				host = "Meeting room — " + r.WorkspaceName;
 				hostWhere = "Booked by " + bookedBy;
@@ -647,7 +652,7 @@ public class VisitorEngine(RegalisDbContext db, IDateTimeProvider clock, Visitor
 			{
 				VisitRegisteredVia.Desk => "Typed by " + (names.GetValueOrDefault(v.RegisteredByUserId ?? 0) ?? "the desk"),
 				VisitRegisteredVia.SelfScan => "Self-registered",
-				VisitRegisteredVia.Attendees => "On the attendee list",
+				VisitRegisteredVia.Attendees => "Attendee list",
 				VisitRegisteredVia.Invitation => "Invited by " + (names.GetValueOrDefault(v.RegisteredByMemberId ?? 0) ?? "the member"),
 				_ => ""
 			};
@@ -657,7 +662,7 @@ public class VisitorEngine(RegalisDbContext db, IDateTimeProvider clock, Visitor
 				(byte)v.HostKind, v.HostMemberId, host, hostWhere, v.BookingId, room, bookedBy,
 				(byte)v.Purpose, PurposeLabel(v.Purpose), (byte)v.RegisteredVia, ViaLabel(v.RegisteredVia), by,
 				v.CreatedUtc, v.VisitDate, v.ExpectedUtc, v.ExpectedUntilUtc, v.ArrivedUtc, v.ArrivedByUserId.HasValue ? names.GetValueOrDefault(v.ArrivedByUserId.Value) : null,
-				v.DepartedUtc, v.NeverCheckedOut, anon ? null : v.DeskNote, v.RejectReason, anon, attendeeInfo);
+				v.DepartedUtc, v.NeverCheckedOut, anon ? null : v.DeskNote, v.RejectReason, anon, attendeeInfo, bookingNumber);
 		}).ToList();
 	}
 
@@ -668,7 +673,7 @@ public class VisitorEngine(RegalisDbContext db, IDateTimeProvider clock, Visitor
 		{
 			return new();
 		}
-		Dictionary<long, int> rows = await db.Set<BookingAttendee>().AsNoTracking().Where(a => bookingIds.Contains(a.BookingId) && a.RemovedUtc == null)
+		Dictionary<long, int> rows = await db.Set<BookingAttendee>().AsNoTracking().Where(a => bookingIds.Contains(a.BookingId) && a.RemovedUtc == null && a.Kind != BookingAttendeeKind.ToFollow)
 			.GroupBy(a => a.BookingId).Select(g => new { g.Key, N = g.Count() }).ToDictionaryAsync(x => x.Key, x => x.N, ct);
 		return bookingIds.ToDictionary(id => id, id => rows.GetValueOrDefault(id) + 1);
 	}

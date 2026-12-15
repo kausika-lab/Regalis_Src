@@ -72,6 +72,9 @@ const CSS = `
 .vs-panel h3{margin:0 0 var(--space-3);font-size:1.05rem;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .vs-panel h3 .vs-count{font-size:var(--font-size-xs);color:var(--text-muted);font-weight:600}
 .vs-grid2{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-4)}
+.vs-group{border:1px solid var(--border-subtle);border-radius:var(--radius-md);padding:8px 12px;margin:8px 0}
+.vs-group__head{display:flex;flex-direction:column;gap:2px;padding-bottom:6px;border-bottom:1px dashed var(--border-subtle)}
+.vs-group__head b{margin-right:6px}
 @media (max-width:900px){.vs-grid2{grid-template-columns:1fr}}
 .vs-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--border-subtle);flex-wrap:wrap}
 .vs-row:last-child{border-bottom:0}
@@ -338,8 +341,30 @@ export function VisitorTodayPage() {
   const amber = data.amberHours * 60;
   const who = (r) => [r.company, r.hostName ? "for " + r.hostName : null, r.hostWhere].filter(Boolean).join(" · ");
 
-  const row = (r, kind) =>
-    el(
+  const groups = {};
+  (data.bookings || []).forEach((g) => (groups[g.bookingId] = g));
+  const row = (r, kind, g) =>
+    g
+      ? el(
+          "div",
+          { className: "vs-row", key: r.id, "data-testid": `vs-${kind}-row`, "data-code": r.code, "data-booking": g.bookingId },
+          el(
+            "div",
+            { className: "vs-row__main" },
+            el("div", { className: "vs-row__name" }, el(Link, { to: `/admin/visitors/${r.id}` }, r.name), el("span", { className: "vs-mono vs-muted" }, r.code)),
+            el(
+              "div",
+              { className: "vs-row__sub" },
+              [r.mobile, r.company].filter(Boolean).join(" · ") || r.purposeLabel,
+              r.expectedUtc ? ` · expected ${fmtT(r.expectedUtc)}` : null,
+              el("span", { "data-testid": "vs-registered-by" }, ` · Registered by ${r.viaLabel}${g.namedNote ? " (" + g.namedNote + ")" : ""}`)
+            )
+          ),
+          canEdit
+            ? el("div", { className: "vs-row__acts" }, el(Button, { size: "sm", variant: "primary", loading: busy === r.id + "checkin", onClick: () => act(r, "checkin", "Checked in."), "data-testid": "vs-checkin" }, "Check in"))
+            : null
+        )
+      : el(
       "div",
       { className: "vs-row", key: r.id, "data-testid": `vs-${kind}-row`, "data-code": r.code },
       el(
@@ -373,12 +398,44 @@ export function VisitorTodayPage() {
         : null
     );
 
+  /* Who is coming: the guests of one meeting room booking are grouped, in time order with everybody else. */
+  const expectedItems = () => {
+    const done = new Set();
+    const out = [];
+    data.expected.forEach((r) => {
+      const g = r.bookingId ? groups[r.bookingId] : null;
+      if (!g) return void out.push(row(r, "expected"));
+      if (done.has(g.bookingId)) return;
+      done.add(g.bookingId);
+      out.push(
+        el(
+          "div",
+          { className: "vs-group", key: "g" + g.bookingId, "data-testid": "vs-group", "data-booking": g.bookingId },
+          el(
+            "div",
+            { className: "vs-group__head" },
+            el(
+              "div",
+              null,
+              el("b", { "data-testid": "vs-group-room" }, `Meeting room — ${g.roomName}`),
+              g.unpaid ? el(Badge, { tone: "danger", "data-testid": "vs-group-unpaid" }, "Unpaid") : null,
+              g.namedNote ? el(Badge, { tone: "warning" }, g.namedNote) : null
+            ),
+            el("div", { className: "vs-row__sub", "data-testid": "vs-group-sub" }, [`Booked by ${g.bookedBy}`, `${fmtT(g.startUtc)}–${fmtT(g.endUtc)}`, g.bookingNumber, g.membersNote].filter(Boolean).join(" · ")),
+            g.unpaid ? el("div", { className: "vs-row__sub" }, "Pay later: take the payment before checking them in.") : null
+          ),
+          data.expected.filter((x) => x.bookingId === g.bookingId).map((x) => row(x, "expected", g))
+        )
+      );
+    });
+    return out;
+  };
   const list = (title, rows, kind, empty) =>
     el(
       "div",
       { className: "vs-panel", "data-testid": `vs-list-${kind}` },
       el("h3", null, title, el("span", { className: "vs-count" }, String(rows.length))),
-      rows.length ? rows.map((r) => row(r, kind)) : el("div", { className: "vs-muted" }, empty)
+      rows.length ? (kind === "expected" ? expectedItems() : rows.map((r) => row(r, kind))) : el("div", { className: "vs-muted" }, empty)
     );
 
   return el(
@@ -411,8 +468,8 @@ export function VisitorTodayPage() {
     el(
       "div",
       { className: "vs-grid2" },
-      list("In the building", data.inside, "inside", "Nobody is inside."),
-      list("Expected today", data.expected, "expected", "Nobody else is expected today.")
+      list("In the building now", data.inside, "inside", "Nobody is inside."),
+      list("Expected today, still to arrive", data.expected, "expected", "Nobody else is expected today.")
     ),
     data.shortLists.length
       ? el(
@@ -740,7 +797,20 @@ export function VisitorRecordPage() {
           el("dd", null, v.email || "—"),
           el("dt", null, "Visiting"),
           el("dd", null, v.hostName + (v.hostWhere ? ` (${v.hostWhere})` : "")),
-          v.roomName ? el(F, null, el("dt", null, "Meeting room"), el("dd", null, v.roomName + (v.bookedBy ? `, booked by ${v.bookedBy}` : ""))) : null,
+          rec.booking
+            ? el(
+                F,
+                null,
+                el("dt", null, "Booking"),
+                el(
+                  "dd",
+                  { "data-testid": "vs-rec-booking" },
+                  el(Link, { to: `/admin/bookings?booking=${rec.booking.bookingId}` }, rec.booking.bookingNumber),
+                  ` · ${rec.booking.roomName} · ${fmtDay(istYmd(rec.booking.startUtc))}, ${fmtT(rec.booking.startUtc)}–${fmtT(rec.booking.endUtc)} · booked by ${rec.booking.bookedBy}`,
+                  rec.booking.unpaid ? el(F, null, " ", el(Badge, { tone: "danger" }, "Unpaid")) : null
+                )
+              )
+            : v.roomName ? el(F, null, el("dt", null, "Meeting room"), el("dd", null, v.roomName + (v.bookedBy ? `, booked by ${v.bookedBy}` : ""))) : null,
           el("dt", null, "Reason"),
           el("dd", null, v.purposeLabel),
           el("dt", null, "Registered"),
@@ -1154,6 +1224,7 @@ const SETTING_GROUPS = [
       ["cabins.inviteRequired", "Cabin and desk members invite their guests", ""],
       ["cabins.standingList", "Standing guest list for cabins", "Not built yet"],
       ["rooms.requireAttendees", "Ask meeting room bookers for names", ""],
+      ["rooms.attendeesRequiredToPay", "Names needed before paying for a meeting room", "Off: the step can be skipped · Soft: \"I don't know everyone yet\" lets them pay · Hard: one name besides the booker"],
       ["rooms.warnOverSeats", "Warn when more names than seats", "A warning, never a refusal"],
       ["rooms.cancelIfEmpty", "Cancel a meeting room booking with no names", "Not built"],
       ["rooms.eveReminderAt", "Evening-before reminder at", "IST"],
@@ -1247,7 +1318,19 @@ export function VisitorSettingsPage() {
                 el(
                   "div",
                   { className: "vs-set__ctl" },
-                  isBool(data.values[k])
+                  k === "rooms.attendeesRequiredToPay"
+                    ? el(Select, {
+                        "aria-label": label,
+                        value: vals[k] ?? "soft",
+                        options: [
+                          { value: "off", label: "Off" },
+                          { value: "soft", label: "Soft (default)" },
+                          { value: "hard", label: "Hard" }
+                        ],
+                        onChange: (e) => setVals({ ...vals, [k]: e.target.value }),
+                        "data-testid": "vs-set-required-to-pay"
+                      })
+                    : isBool(data.values[k])
                     ? el(Checkbox, { label: vals[k] === "true" ? "On" : "Off", checked: vals[k] === "true", disabled: locked.has(k), onChange: (e) => setVals({ ...vals, [k]: e.target.checked ? "true" : "false" }) })
                     : el(Input, { "aria-label": label, value: vals[k] ?? "", disabled: locked.has(k), maxLength: 200, onChange: (e) => setVals({ ...vals, [k]: e.target.value }) })
                 )
@@ -1873,8 +1956,8 @@ export function PortalAttendeesPage() {
   if (!data) return el(Spinner, { center: true });
   const b = data.booking;
   const readOnly = !b.isOwner || b.cancelled;
-  const named = rows.length;
-  const over = named > data.seats;
+  const named = rows.filter((r) => r.kind !== 3).length;
+  const over = rows.length > data.seats;
   const addMember = () => {
     const m = members.find((x) => String(x.userId) === pick);
     if (!m || rows.some((r) => r.memberUserId === m.userId)) return;
@@ -1883,12 +1966,18 @@ export function PortalAttendeesPage() {
   };
   const addGuest = () => {
     const er = {};
-    if (!g.name.trim()) er.name = "Name please.";
-    if (!/^[6-9]\d{9}$/.test(digitsOnly(g.mobile))) er.mobile = "That does not look like a mobile number.";
-    if (rows.some((r) => r.mobile && digitsOnly(r.mobile) === digitsOnly(g.mobile))) er.mobile = "Already on the list.";
+    if (g.name.trim().length < 2) er.name = g.name.trim() ? "A name needs at least 2 characters." : "Name please.";
+    if (!/^[6-9]\d{9}$/.test(digitsOnly(g.mobile))) er.mobile = "That is not a valid 10-digit Indian mobile number.";
+    else if (rows.some((r) => r.mobile && digitsOnly(r.mobile) === digitsOnly(g.mobile))) er.mobile = "That number is already on this list.";
+    if (!g.email.trim()) er.email = "An email address is needed: the invitation is sent there.";
+    else if (!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(g.email.trim())) er.email = "That does not look like an email address.";
+    else if (rows.some((r) => r.email && r.email.toLowerCase() === g.email.trim().toLowerCase())) er.email = "That email is already on this list.";
     setErrs(er);
     if (Object.keys(er).length) return;
-    setRows([...rows, { attendeeId: null, kind: 2, name: g.name.trim(), mobile: digitsOnly(g.mobile), company: g.company.trim() || null, email: g.email.trim() || null, canRemove: true }]);
+    const fresh = { attendeeId: null, kind: 2, name: g.name.trim(), mobile: digitsOnly(g.mobile), company: g.company.trim() || null, email: g.email.trim(), canRemove: true };
+    // A named guest takes the place of the first "name to follow" seat.
+    const at = rows.findIndex((r) => r.kind === 3);
+    setRows(at >= 0 ? rows.map((r, j) => (j === at ? fresh : r)) : [...rows, fresh]);
     setG(blankGuest());
   };
   const sameAsLast = async () => {
@@ -1910,7 +1999,7 @@ export function PortalAttendeesPage() {
     setBusy(true);
     try {
       const r = await http.put(`/portal/bookings/${id}/attendees`, {
-        attendees: rows.filter((r) => !r.isBooker).map((r) => ({ kind: r.kind, memberUserId: r.memberUserId || null, name: r.name, mobile: r.mobile || null, company: r.company || null, email: r.email || null })),
+        attendees: rows.filter((r) => !r.isBooker).map((r) => (r.kind === 3 ? { kind: 3 } : { kind: r.kind, memberUserId: r.memberUserId || null, name: r.name, mobile: r.mobile || null, company: r.company || null, email: r.email || null })),
         channel,
         emailToo
       });
@@ -1951,7 +2040,7 @@ export function PortalAttendeesPage() {
     el(
       "div",
       { className: "vs-panel", "data-testid": "pa-list" },
-      el("h3", null, "On the list", el("span", { className: "vs-count" }, `${named} of ${data.seats}`), data.complete ? el(Badge, { tone: "success" }, "Complete") : null),
+      el("h3", null, "On the list", el("span", { className: "vs-count", "data-testid": "pa-count" }, `${named} of ${rows.some((r) => r.kind === 3) ? rows.length : data.seats} named`), data.complete ? el(Badge, { tone: "success" }, "Complete") : el(Badge, { tone: "warning" }, "Names to follow")),
       rows.map((r, i) =>
         el(
           "div",
@@ -1959,7 +2048,7 @@ export function PortalAttendeesPage() {
           el(
             "div",
             { className: "vs-row__main" },
-            el("div", { className: "vs-row__name" }, r.name, r.isBooker ? el(Badge, { tone: "gold" }, "Booked it") : r.kind === 1 ? el(Badge, { tone: "info" }, "Member") : el(Badge, { tone: "neutral" }, "Guest"), r.code ? el("span", { className: "vs-mono vs-muted" }, r.code) : null),
+            el("div", { className: "vs-row__name" }, r.name, r.isBooker ? el(Badge, { tone: "gold" }, "Booked it") : r.kind === 1 ? el(Badge, { tone: "info" }, "Member") : r.kind === 3 ? el(Badge, { tone: "warning" }, "To follow") : el(Badge, { tone: "neutral" }, "Guest"), r.code ? el("span", { className: "vs-mono vs-muted" }, r.code) : null),
             el("div", { className: "vs-row__sub" }, [r.company, r.mobile, r.stateLabel].filter(Boolean).join(" · "))
           ),
           !readOnly && r.canRemove && !r.isBooker ? el(Button, { size: "sm", variant: "ghost", onClick: () => setRows(rows.filter((_, j) => j !== i)) }, "Remove") : null
@@ -1991,7 +2080,7 @@ export function PortalAttendeesPage() {
             el(Input, { label: "Guest name", value: g.name, maxLength: 120, onChange: (e) => setG({ ...g, name: e.target.value }), error: errs.name, "data-testid": "pa-name" }),
             el(Input, { label: "Mobile number", value: g.mobile, inputMode: "tel", maxLength: 16, onChange: (e) => setG({ ...g, mobile: e.target.value }), error: errs.mobile, "data-testid": "pa-mobile" }),
             el(Input, { label: "Company (optional)", value: g.company, maxLength: 120, onChange: (e) => setG({ ...g, company: e.target.value }) }),
-            el(Input, { label: "Email (optional)", value: g.email, maxLength: 200, onChange: (e) => setG({ ...g, email: e.target.value }) })
+            el(Input, { label: "Email", type: "email", value: g.email, maxLength: 160, onChange: (e) => setG({ ...g, email: e.target.value }), error: errs.email, "data-testid": "pa-email" })
           ),
           el(
             "div",

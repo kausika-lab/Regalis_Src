@@ -457,17 +457,17 @@ check("another company's member cannot open the list", s in (403, 404), s)
 s, b = call("PUT", f"/portal/bookings/{room_id}/attendees", cust1, {"attendees": [{"kind": 1, "memberUserId": c3}], "channel": "none", "emailToo": False})
 check("a member from another company cannot be added as a member", s == 400, (s, b))
 s, b = call("PUT", f"/portal/bookings/{room_id}/attendees", cust1, {"attendees": [{"kind": 1, "memberUserId": c2}, {"kind": 2, "name": "VisE2E Room Guest A", "mobile": mob(40), "email": f"vis-e2e-ra{RUN}@example.test"},
-                                                                               {"kind": 2, "name": "VisE2E Room Guest B", "mobile": mob(41)}], "channel": "whatsapp", "emailToo": True})
+                                                                               {"kind": 2, "name": "VisE2E Room Guest B", "mobile": mob(41), "email": f"vis-e2e-rb{RUN}@example.test"}], "channel": "whatsapp", "emailToo": True})
 lst = b.get("data") or {}
 gA = [a for a in lst.get("attendees", []) if a["name"] == "VisE2E Room Guest A"]
 check("save the list: colleague + two guests, guests get passes", s == 200 and lst["named"] == 4 and gA and gA[0]["code"] and gA[0]["whatsAppUrl"].startswith("https://wa.me/91"), (s, b))
 vA = one(f"SELECT RegisteredVia FROM TRN_VisitorVisit WHERE BookingId={room_id} AND VisitorMobile='{mob(40)}' AND State=1")
 check("guest visits are Expected, registered via the attendee list, tied to the booking", vA == "3", vA)
 check("the side table keeps the count, no column on TRN_Booking", one(f"SELECT NamedCount FROM TRN_BookingAttendeeStatus WHERE BookingId={room_id}") == "4")
-over = [{"kind": 1, "memberUserId": c2}] + [{"kind": 2, "name": f"VisE2E Room Guest {i}", "mobile": mob(40 + i)} for i in range(seats + 1)]
+over = [{"kind": 1, "memberUserId": c2}] + [{"kind": 2, "name": f"VisE2E Room Guest {i}", "mobile": mob(40 + i), "email": f"vis-e2e-r{i}-{RUN}@example.test"} for i in range(seats + 1)]
 s, b = call("PUT", f"/portal/bookings/{room_id}/attendees", cust1, {"attendees": over, "channel": "none", "emailToo": False})
 check("more names than seats: saved with a warning, never refused", s == 200 and b["data"]["named"] > seats and b["data"]["warning"] and b["data"]["complete"], (s, b))
-s, b = call("PUT", f"/portal/bookings/{room_id}/attendees", cust1, {"attendees": [{"kind": 2, "name": "VisE2E Room Guest A", "mobile": mob(40)}], "channel": "none", "emailToo": False})
+s, b = call("PUT", f"/portal/bookings/{room_id}/attendees", cust1, {"attendees": [{"kind": 2, "name": "VisE2E Room Guest A", "mobile": mob(40), "email": f"vis-e2e-ra{RUN}@example.test"}], "channel": "none", "emailToo": False})
 cancelled = one(f"SELECT COUNT(*) FROM TRN_VisitorVisit WHERE BookingId={room_id} AND State=7")
 check("names taken off the list: their visits are cancelled, kept on record", s == 200 and b["data"]["named"] == 2 and int(cancelled or 0) >= 1, (s, cancelled))
 s, b = call("PUT", f"/portal/bookings/{room_id}/attendees", cust2, {"attendees": [], "channel": "none", "emailToo": False})

@@ -28,6 +28,7 @@ import { M as Modal } from "./Modal-BtdVDo1B.js";
 import { P as PageHeader } from "./PageHeader-Y96MMVry.js";
 import { C as Checkbox } from "./Checkbox-CO1-Cn20.js";
 import { E as EmptyState } from "./EmptyState-B4UbbVj4.js";
+import { useCustomerFollowUps, customerBoardStats, CustomerFollowUpsSection, CustomerFuCard, CustomerDoneDialog } from "./CustomerFollowUps-CF1.js";
 
 /* ---------------------------------------------------------------------------------------- */
 /* helpers                                                                                     */
@@ -1474,6 +1475,9 @@ export function CrmFollowUpsPage() {
   const [scope, setScope] = React.useState("mine");
   const [data, setData] = React.useState(null);
   const [dlg, setDlg] = React.useState(null);
+  // customer-followups kit: the customer chosen (?customer=) and customer follow-ups for the columns.
+  const cfu = useCustomerFollowUps(scope);
+  const [cdlg, setCdlg] = React.useState(null);
   const load = React.useCallback(async () => {
     try {
       setData(await unwrap(http.get("/crm/follow-ups", { params: { scope } })));
@@ -1522,7 +1526,16 @@ export function CrmFollowUpsPage() {
       )
     );
 
-  const col = (title, list, empty) => el(Card, { title: `${title} (${list.length})` }, list.length ? list.map(card) : el("p", { style: MUTED }, empty));
+  // customer-followups kit: customer follow-ups join the columns in due order (never-contacted leads first).
+  const col = (title, list, empty, extra) => {
+    const items = [
+      ...list.map((f) => ({ at: f.neverContacted || !f.dueUtc ? -Infinity : new Date(f.dueUtc).getTime(), node: card(f) })),
+      ...(extra || []).map((f) => ({ at: new Date(f.dueUtc).getTime(), node: el(CustomerFuCard, { key: "c" + f.customerFollowUpId, f, me, onOpen: cfu.select, onDone: setCdlg }) }))
+    ].sort((a, b) => a.at - b.at);
+    return el(Card, { title: `${title} (${items.length})` }, items.length ? items.map((i) => i.node) : el("p", { style: MUTED }, empty));
+  };
+  const cb = cfu.board || { overdue: [], today: [], week: [] };
+  const cs = customerBoardStats(cfu.board);
   const unread = (data?.alerts || []).filter((a) => !a.isRead).length;
 
   return el(
@@ -1540,12 +1553,14 @@ export function CrmFollowUpsPage() {
       : el(
           F,
           null,
+          el(CustomerFollowUpsSection, { cfu, opt }),
+          el("div", { style: { height: 12 } }),
           el(
             "div",
             { className: "crm-cards" },
-            el(Stat, { label: "Overdue", value: data.overdueCount, red: data.overdueCount > 0, sub: data.oldestOverdueMinutes != null ? `oldest ${mins(data.oldestOverdueMinutes)} late` : "nothing late" }),
-            el(Stat, { label: "Due today", value: data.dueToday, sub: `${data.dueTodayCalls} calls · ${data.dueTodayEmails} emails` }),
-            el(Stat, { label: "Next 7 days", value: data.next7, sub: `across ${data.next7Owners} owner${data.next7Owners === 1 ? "" : "s"}` }),
+            el(Stat, { label: "Overdue", value: data.overdueCount + cs.overdue, red: data.overdueCount + cs.overdue > 0, sub: data.oldestOverdueMinutes != null || cs.oldestLate ? `oldest ${mins(Math.max(data.oldestOverdueMinutes || 0, cs.oldestLate || 0))} late` : "nothing late" }),
+            el(Stat, { label: "Due today", value: data.dueToday + cs.dueToday, sub: `${data.dueTodayCalls + cs.calls} calls · ${data.dueTodayEmails + cs.emails} emails` }),
+            el(Stat, { label: "Next 7 days", value: data.next7 + cs.next7, sub: `across ${data.next7Owners} owner${data.next7Owners === 1 ? "" : "s"}${cs.next7 ? ` · ${cs.next7} for customers` : ""}` }),
             el(Stat, {
               label: "Average first reply",
               value: data.averageFirstReplyMinutes != null ? mins(data.averageFirstReplyMinutes) : "—",
@@ -1553,7 +1568,7 @@ export function CrmFollowUpsPage() {
               sub: `target ${mins(data.targetMinutes)} · working hours, last 30 days`
             })
           ),
-          el("div", { className: "crm-fu" }, col("Overdue", data.overdue, "Nothing overdue."), col("Today", data.today, "Nothing else due today."), col("Next 7 days", data.week, "Nothing planned this week.")),
+          el("div", { className: "crm-fu" }, col("Overdue", data.overdue, "Nothing overdue.", cb.overdue), col("Today", data.today, "Nothing else due today.", cb.today), col("Next 7 days", data.week, "Nothing planned this week.", cb.week)),
           el("div", { style: { height: 12 } }),
           el(
             Card,
@@ -1563,7 +1578,8 @@ export function CrmFollowUpsPage() {
               : el("p", { style: MUTED }, "No alerts in the last 14 days. New leads, nudges and due follow-ups appear here.")
           )
         ),
-    dlg && el(DoneDialog, { followUp: dlg, opt, onClose: () => setDlg(null), onDone: () => { setDlg(null); load(); } })
+    dlg && el(DoneDialog, { followUp: dlg, opt, onClose: () => setDlg(null), onDone: () => { setDlg(null); load(); } }),
+    cdlg && el(CustomerDoneDialog, { followUp: cdlg, onClose: () => setCdlg(null), onDone: () => { setCdlg(null); cfu.reload(); } })
   );
 }
 

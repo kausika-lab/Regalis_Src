@@ -1,0 +1,11 @@
+--- a/Regalis.Infrastructure/Regalis.Infrastructure/DependencyInjection.cs	2026-12-16 17:15:13.848003600 +0530
++++ b/Regalis.Infrastructure/Regalis.Infrastructure/DependencyInjection.cs	2026-12-16 17:15:13.964720800 +0530
+@@ -143,6 +143,8 @@
+ 		services.AddScoped<ICrmPublicService, CrmPublicService>();
+ 		services.AddScoped<CrmJobs>();
+ 		services.AddHostedService<CrmWorker>();
++		services.AddScoped<Regalis.Application.Crm.CustomerFollowUps.ICustomerFollowUpService, Regalis.Infrastructure.Services.Crm.CustomerFollowUpService>(); // customer-followups kit
++		services.AddHostedService<Regalis.Infrastructure.Services.Crm.CustomerFollowUpReminderWorker>(); // customer-followups kit
+ 		services.AddSingleton<WifiSecrets>();
+ 		services.AddSingleton<WifiControllerFactory>();
+ 		services.AddScoped<WifiEngine>();

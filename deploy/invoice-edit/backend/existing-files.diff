@@ -1,0 +1,74 @@
+# invoice-edit: edits to EXISTING server source files (apply by hand; the server source may have drifted,
+# so match on the context lines, not the line numbers). Decompiled baseline: the Dev API DLLs of 15 Dec
+# (D:\Regalis\local-dev\api). Paths below are the decompiled folders; in the server source they are
+# Regalis.Domain/Entities/Finance/Invoice.cs, Regalis.Infrastructure/Persistence/Configurations/InvoiceConfiguration.cs,
+# Regalis.Infrastructure/Services/InvoiceService.cs and Regalis.Infrastructure/DependencyInjection.cs.
+#
+# New files (copy as is, from backend/src):
+#   Regalis.Application/Finance/InvoiceEdit/InvoiceEditContracts.cs
+#   Regalis.Infrastructure/Services/InvoiceEdit/InvoiceEditService.cs
+#   Regalis.API/Controllers/InvoiceEditController.cs
+# Database: db/migrations/20261216160000_InvoicePlaceOfSupply.sql (rollback _Rollback.sql) BEFORE the new API starts.
+#
+#   Invoice.cs                one new property, PlaceOfSupplyStateCode (nvarchar(2) NULL)
+#   InvoiceConfiguration.cs   its max length
+#   InvoiceService.cs         the PDF prints the invoice's own place of supply first, then the quotation's as before
+#   DependencyInjection.cs    registers IInvoiceEditService
+
+--- a/Regalis.Domain/Regalis.Domain.Entities.Finance/Invoice.cs
++++ b/Regalis.Domain/Regalis.Domain.Entities.Finance/Invoice.cs
+--- a/Regalis.Domain/Regalis.Domain.Entities.Finance/Invoice.cs
++++ b/Regalis.Domain/Regalis.Domain.Entities.Finance/Invoice.cs
+@@ -109,5 +109,9 @@
+ 
+ 	public string? CancellationReason { get; set; }
+ 
++	/// <summary>invoice-edit kit (16 Dec 2026): GST state code of the place of supply, set by the manual
++	/// invoice form and by Edit. Null = the quotation's (if any), else the home state.</summary>
++	public string? PlaceOfSupplyStateCode { get; set; }
++
+ 	public ICollection<InvoiceLine> Lines { get; set; } = new List<InvoiceLine>();
+ }
+--- a/Regalis.Infrastructure/Regalis.Infrastructure.Persistence.Configurations/InvoiceConfiguration.cs
++++ b/Regalis.Infrastructure/Regalis.Infrastructure.Persistence.Configurations/InvoiceConfiguration.cs
+@@ -32,6 +32,7 @@
+ 		builder.Property((Invoice x) => x.Notes).HasMaxLength(500);
+ 		builder.Property((Invoice x) => x.CancellationReason).HasMaxLength(500);
+ 		builder.Property((Invoice x) => x.TermsAndConditions).HasMaxLength(2000);
++		builder.Property((Invoice x) => x.PlaceOfSupplyStateCode).HasMaxLength(2); // invoice-edit kit
+ 		builder.HasIndex((Invoice x) => x.InvoiceNumber).IsUnique().HasDatabaseName("UX_Invoice_Number");
+ 		builder.HasIndex((Invoice x) => new { x.CustomerId, x.InvoiceDate }).HasDatabaseName("IX_Invoice_Customer_Date");
+ 		builder.HasIndex((Invoice x) => new { x.Status, x.InvoiceDate }).HasDatabaseName("IX_Invoice_Status_Date");
+--- a/Regalis.Infrastructure/Regalis.Infrastructure.Services/InvoiceService.cs
++++ b/Regalis.Infrastructure/Regalis.Infrastructure.Services/InvoiceService.cs
+@@ -91,7 +91,19 @@
+ 	{
+ 		Invoice invoice = await LoadScopedAsync(invoiceId, ct);
+ 		InvoicePdfExtras extras = await PdfExtrasAsync(ct);
+-		if (invoice.QuotationId.HasValue)
++		// invoice-edit kit: the invoice's own place of supply (manual invoice or Edit) comes first.
++		if (!string.IsNullOrWhiteSpace(invoice.PlaceOfSupplyStateCode))
++		{
++			string home = await settings.GetStringAsync("Quotation.HomeStateCode", "29", ct);
++			if (invoice.PlaceOfSupplyStateCode != home)
++			{
++				extras = extras with
++				{
++					PlaceOfSupply = GstStates.NameOf(invoice.PlaceOfSupplyStateCode) + " (" + invoice.PlaceOfSupplyStateCode + ")"
++				};
++			}
++		}
++		else if (invoice.QuotationId.HasValue)
+ 		{
+ 			var supply = await (from q in db.Quotations.AsNoTracking()
+ 				where (long?)q.QuotationId == invoice.QuotationId
+--- a/Regalis.Infrastructure/Regalis.Infrastructure/DependencyInjection.cs
++++ b/Regalis.Infrastructure/Regalis.Infrastructure/DependencyInjection.cs
+@@ -114,6 +114,7 @@
+ 		services.AddScoped<IWalletLedgerQueries, WalletLedgerQueries>();
+ 		services.AddScoped<IWalletDeskService, WalletDeskService>();
+ 		services.AddScoped<IInvoiceService, InvoiceService>();
++		services.AddScoped<Regalis.Application.Finance.InvoiceEdit.IInvoiceEditService, Regalis.Infrastructure.Services.InvoiceEdit.InvoiceEditService>(); // invoice-edit kit
+ 		services.AddScoped<IPaymentService, PaymentService>();
+ 		services.AddScoped<ICashCollectionService, CashCollectionService>();
+ 		services.AddScoped<ICashRegisterService, CashRegisterService>();

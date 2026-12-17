@@ -169,3 +169,40 @@ Date of Birth optional on Register / Onboarding, Membership page and Book Pass c
 - **Backups**: `C:\inetpub\wwwroot\Regalis_Prod_backup_20261207_1101_dec03_kits` and
   `RegalisWorkSpace_PROD_20261207_1101_dec03_kits.bak`. To roll back: restore both, or restore the folder and run
   `20261203120000_PurchaseWorkflow_Rollback.sql`.
+
+## 16 Dec 2026: invoice data fixes and INV- invoice numbering (UAT skipped, on request)
+
+- **Data fixes** (`db/data-fixes/20261216_prod_invoice_quotation_fix.sql`, `20261216b_prod_quotation_14_renumber.sql`):
+  invoices REG/INV/2026-27/00048 -> INV-000003 and REG/INV/2026-27/00052 -> INV-000004; invoice REG/INV/2026-27/00051
+  and quotation REG/QTN/2026-27/00013 soft-deleted; quotations 00010 -> 00003 and 00014 -> 00004 (the deleted test
+  quotation 4 became 00004-DEL). Backup before: `RegalisWorkSpace_PROD_20261216_before_inv_qtn_fix.bak`.
+- **Kit invoice-number-inv** (`deploy/invoice-number-inv`): new invoices are numbered INV-000005, INV-000006, ...
+  API from `C:\RegalisBuild` branch `release-20261216` (commit `kit: invoice-number-inv`), published to
+  `publish_20261216`, `Regalis.*` copied. Database: `20261216120000_InvoiceNumberInv.sql` (run with the pool stopped).
+  Tested 12/12 on `RegalisWorkSpace_PRODTEST_INV`. Log: `C:\inetpub\wwwroot\prod_deploy_20261216_invoice_number.log`.
+- **Backups**: `C:\inetpub\wwwroot\Regalis_Prod_backup_20261216_1302_invoice_number` and
+  `RegalisWorkSpace_PROD_20261216_1302_invoice_number.bak`. Rollback: see the kit README.
+
+## 17 Dec 2026: Visitors and the 14-17 Dec kits (UAT skipped; tested on a fresh production copy)
+
+Kits: visitors (incl. "Who is coming"), invoice-edit, compliance-alerts, customer-followups, admin-add-customer
+(optional fields), crm-visitor-email, crm-report-charts, daily-booking-report, block-date-range, checklist-import.
+**Not released: `deploy/pass-desk`** (open decisions; tested only against a local shim). Production keeps its Passes
+page (`PassesPage-CxAkHUg-.js`, sw.js revision `pass-card-trim-1`).
+
+- **Tests** on `RegalisWorkSpace_PRODTEST` (fresh copy, migrations run twice, API on 5099, mail to a local sink):
+  smoke 36/36, crm-wifi 21/21, targeted release checks 43/43, kit e2e suites all pass apart from test-environment
+  artefacts (details and logs in `C:\RegalisBuild\testrun`, `*-20261217*`). No worker exceptions over 27 minutes.
+- **API**: `C:\RegalisBuild` branch `release-20261217` (from `release-20261216`, one commit per kit), published to
+  `publish_20261217`; only the `Regalis.*` dll/exe/xml copied.
+- **Database** (pool stopped): `20261214120000_Visitors`, `20261215120000_VisitorsWhoIsComing`, `20261216120000_CrmVisitorEmail`,
+  `20261216160000_InvoicePlaceOfSupply`, `20261216180000_ComplianceAlerts`, `20261216200000_CrmCustomerFollowUp`,
+  `20261217120000_DailyBookingReportMenu`. Output: `C:\inetpub\wwwroot\prod_migrations_20261217.log`.
+- **Frontend**: `C:\RegalisBuild\frontend_20261217` (repo `frontend/` with production's Passes page), robocopy without
+  `env.js` / `web.config`.
+- **Checks**: `/health` Healthy, https site and new chunks 200, no errors in the API log after restart.
+- **Go-live to-dos (Visitors)**: give front-desk staff VISITOR.VIEW + VISITOR.EDIT; put `/admin/visitors/kiosk` on the
+  reception screen; send one invitation to yourself and check the email.
+- **Backups**: `C:\inetpub\wwwroot\Regalis_Prod_backup_20261217_1224_dec17_kits` and
+  `RegalisWorkSpace_PROD_20261217_1224_dec17_kits.bak`. To roll back: restore both (simplest), or restore the folder
+  and run the seven `_Rollback.sql` scripts newest first.

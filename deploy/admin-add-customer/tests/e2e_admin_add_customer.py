@@ -9,7 +9,8 @@ nothing answers there).
   3 sign-in       Forgot password works for the new account (reset code to the sink); a guessed password fails
   4 never staff   userType / roleIds / password in the body are ignored -> still a customer
   5 duplicates    same email (other case), same mobile (10-digit form), a staff email -> 400 field errors
-  6 validation    every required field, PIN, date of birth, gender, GSTIN, unknown location -> 400 field errors
+  6 validation    name / email / mobile required, the rest optional (16 Dec); PIN, date of birth, gender, GSTIN,
+                  unknown location rules when given -> 400 field errors
   7 optional      no company / GSTIN / location -> 201 with nulls
   8 unchanged     GET /customers, /customers/{staff id} 404, POST /users (admin New user) still work
 
@@ -173,9 +174,10 @@ try:
     s, b = api("POST", "/customers", {"fullName": "", "email": "", "mobileNumber": "", "addressLine1": "", "addressLine2": "", "city": "",
                                       "state": "", "country": "", "postalCode": "", "dateOfBirth": None, "gender": None}, token=TOK)
     f = fields(b)
-    need = ["fullName", "email", "mobileNumber", "addressLine1", "addressLine2", "city", "state", "country", "postalCode", "dateOfBirth", "gender"]
-    check("6a empty form -> 400 with an error on every required field", s == 400 and all(k in f for k in need), (s, sorted(f)))
-    check("6b company, GSTIN and location are optional (no error)", not any(k in f for k in ("companyName", "gstin", "defaultLocationId")), sorted(f))
+    check("6a empty form -> 400 with errors on name, email and mobile only", s == 400 and sorted(f) == ["email", "fullName", "mobileNumber"], (s, sorted(f)))
+    check("6b profile fields, company, GSTIN and location are optional (no error)",
+          not any(k in f for k in ("companyName", "gstin", "defaultLocationId", "addressLine1", "addressLine2", "city", "state", "country",
+                                    "postalCode", "dateOfBirth", "gender")), sorted(f))
     future = (dt.date.today() + dt.timedelta(days=2)).isoformat()
     s, b = api("POST", "/customers", body("bad", email="not-an-email", mobileNumber="12345", postalCode="012345", dateOfBirth=future,
                                           gender=3, gstin="22AAAAA0000A1Z", defaultLocationId=999999), token=TOK)
@@ -194,6 +196,24 @@ try:
     if d.get("userId"): CREATED.append(d["userId"])
     check("7 without company / GSTIN / location -> 201 with nulls", s == 201 and d.get("companyName") is None and d.get("gstin") is None
           and d.get("defaultLocationId") is None and d.get("isProfileComplete") is True, (s, b))
+
+    # 7b only name, email and mobile (16 Dec 2026): no date of birth, gender, address, PIN, city, state, country
+    s, b = api("POST", "/customers", body("bare", companyName=None, gstin=None, addressLine1=None, addressLine2="", city=None, state="",
+                                          country=None, postalCode="", dateOfBirth=None, gender=None), token=TOK)
+    d = b.get("data") or {}
+    if d.get("userId"): CREATED.append(d["userId"])
+    check("7b only name / email / mobile -> 201", s == 201 and d.get("userType") == 1, (s, b))
+    if d.get("userId"):
+        row = sql(f"SELECT ISNULL(AddressLine1,'~'), ISNULL(AddressLine2,'~'), ISNULL(City,'~'), ISNULL(State,'~'), ISNULL(Country,'~'),"
+                  f" ISNULL(PostalCode,'~'), ISNULL(CONVERT(varchar(10),DateOfBirth),'~'), ISNULL(CONVERT(varchar(3),Gender),'~'),"
+                  f" ISNULL(Address,'~') FROM MST_User WHERE UserId={d['userId']}")[0]
+        check("7c the blank profile fields are stored as NULL", row == ["~"] * 9, row)
+        check("7d the customer opens in the list's detail call", api("GET", f"/customers/{d['userId']}", token=TOK)[0] == 200)
+    s, b = api("POST", "/customers", body("part", addressLine2=None, state=None, country=None, gender=None, dateOfBirth=None), token=TOK)
+    d = b.get("data") or {}
+    if d.get("userId"): CREATED.append(d["userId"])
+    check("7e some profile fields only -> 201, address composed from what was given",
+          s == 201 and one(f"SELECT Address FROM MST_User WHERE UserId={d.get('userId', 0)}") == "12 Test Street, Bengaluru, 560001", (s, b))
 
     # 8 unchanged
     s, b = api("GET", "/customers?page=1&pageSize=5", token=TOK)

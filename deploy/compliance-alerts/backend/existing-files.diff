@@ -1,0 +1,73 @@
+# compliance-alerts: edits to EXISTING server source files (apply by hand; match on the context lines, not the line
+# numbers). Decompiled baseline: the Dev API DLLs of 16 Dec (D:\Regalis\local-dev\api, with deploy/invoice-edit).
+# Paths below are the decompiled folders; in the server source they are Regalis.Domain/Enums/AdminNotificationType.cs,
+# Regalis.Infrastructure/Services/AdminNotificationCatalogue.cs, Regalis.Infrastructure/Services/Billing/ComplianceService.cs
+# and Regalis.Infrastructure/Services/Billing/BillingFinanceRegistration.cs.
+#
+# New files (copy as is, from backend/src):
+#   Regalis.Infrastructure/Services/Billing/ComplianceAlerts.cs   ComplianceAlertJobs + ComplianceAlertWorker
+#   Regalis.API/Controllers/ComplianceAlertsController.cs         POST /api/compliance/alerts/run (COMPLIANCE.MANAGE)
+# Database: db/migrations/20261216180000_ComplianceAlerts.sql (rollback _Rollback.sql): two settings, no schema change.
+#
+#   AdminNotificationType.cs           new type Compliance = 9 (TRN_AdminNotification.Type is a tinyint; no migration)
+#   AdminNotificationCatalogue.cs      its row on the Notification settings screen (in-app always, email off by default)
+#   ComplianceService.cs               SetStatusAsync: marking a task Filed stops its reminders needing action, same save
+#   BillingFinanceRegistration.cs      registers ComplianceAlertJobs and the ComplianceAlertWorker hosted service
+
+--- a/Regalis.Domain/Regalis.Domain.Enums/AdminNotificationType.cs
++++ b/Regalis.Domain/Regalis.Domain.Enums/AdminNotificationType.cs
+@@ -12,5 +12,7 @@
+ 	Support,
+ 	AccountChange,
+ 	Maintenance,
+-	Purchase
++	Purchase,
++	/// <summary>compliance-alerts kit (16 Dec 2026): a compliance task due today or overdue.</summary>
++	Compliance
+ }
+--- a/Regalis.Infrastructure/Regalis.Infrastructure.Services/AdminNotificationCatalogue.cs
++++ b/Regalis.Infrastructure/Regalis.Infrastructure.Services/AdminNotificationCatalogue.cs
+@@ -8,7 +8,7 @@
+ /// only, WhatsApp is off unless an admin turns it on.</summary>
+ internal static class AdminNotificationCatalogue
+ {
+-	public static readonly (AdminNotificationType Type, string Label, string Description, bool DefaultEmail)[] Types = new (AdminNotificationType, string, string, bool)[8]
++	public static readonly (AdminNotificationType Type, string Label, string Description, bool DefaultEmail)[] Types = new (AdminNotificationType, string, string, bool)[9]
+ 	{
+ 		(AdminNotificationType.Customer, "Customer registered", "A new customer creates an account", true),
+ 		(AdminNotificationType.Booking, "New booking / cancellation", "Any booking made, changed or cancelled", false),
+@@ -17,7 +17,8 @@
+ 		(AdminNotificationType.AccountChange, "Account changes", "Customer edits name, mobile, email, GSTIN, address or company", false),
+ 		(AdminNotificationType.Support, "Support ticket", "New ticket, customer reply or reopened ticket", true),
+ 		(AdminNotificationType.Maintenance, "Maintenance", "Task overdue, or work waiting for verification", false),
+-		(AdminNotificationType.Purchase, "Purchase and supplier", "PO sent, goods received, bill recorded", false)
++		(AdminNotificationType.Purchase, "Purchase and supplier", "PO sent, goods received, bill recorded", false),
++		(AdminNotificationType.Compliance, "Compliance", "A compliance task is due today, or overdue and not completed (every day until it is marked Filed)", false)
+ 	};
+ 
+ 	public static bool DefaultEmail(AdminNotificationType type)
+--- a/Regalis.Infrastructure/Regalis.Infrastructure.Services.Billing/ComplianceService.cs
++++ b/Regalis.Infrastructure/Regalis.Infrastructure.Services.Billing/ComplianceService.cs
+@@ -233,6 +233,11 @@
+ 		row.Reference = (string.IsNullOrWhiteSpace(request.Reference) ? null : request.Reference.Trim());
+ 		row.CompletedOn = ((request.Status == 4) ? new DateOnly?(request.CompletedOn ?? FinanceRules.Today(clock)) : ((DateOnly?)null));
+ 		row.CompletedByUserId = ((request.Status == 4) ? new long?(currentUser.UserId) : ((long?)null));
++		if (request.Status == 4)
++		{
++			// compliance-alerts kit: the task's due/overdue reminders stop needing action in the same save.
++			await ComplianceAlertJobs.ResolveAsync(db, o.ComplianceObligationId, request.Period, ct);
++		}
+ 		await db.SaveChangesAsync(ct);
+ 		DateOnly today = FinanceRules.Today(clock);
+ 		return (await GetCalendarAsync(FinanceRules.Period(today.AddMonths(-14)), 12, ct)).FirstOrDefault((ComplianceItemDto i) => i.ObligationId == o.ComplianceObligationId && i.Period == request.Period) ?? new ComplianceItemDto($"o{o.ComplianceObligationId}-{request.Period}", o.ComplianceObligationId, o.Name, request.Period, request.Period, today, 0, null, null, request.Status, StatusLabels[request.Status], o.OwnerRole, currentUser.FullName, row.CompletedOn, row.Reference, null, Editable: true);
+--- a/Regalis.Infrastructure/Regalis.Infrastructure.Services.Billing/BillingFinanceRegistration.cs
++++ b/Regalis.Infrastructure/Regalis.Infrastructure.Services.Billing/BillingFinanceRegistration.cs
+@@ -23,6 +23,8 @@
+ 		services.AddScoped<IFinanceReminderService, FinanceReminderService>();
+ 		services.AddScoped<IAccountingExportService, AccountingExportService>();
+ 		services.AddHostedService<BillingFinanceJobs>();
++		services.AddScoped<ComplianceAlertJobs>(); // compliance-alerts kit
++		services.AddHostedService<ComplianceAlertWorker>(); // compliance-alerts kit
+ 		return services;
+ 	}
+ }

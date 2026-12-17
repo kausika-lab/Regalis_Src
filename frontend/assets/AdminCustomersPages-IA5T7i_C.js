@@ -238,17 +238,31 @@ function usePagedTab(active, fetcher) {
 function AdminCustomersPage() {
   const toast = useToast();
   const navigate = useNavigate();
+  // customer-followups kit: "Follow-ups" opens CRM -> Follow-ups with the customer chosen.
+  const canFollowUps = usePermission("CRM.VIEW");
   // admin-add-customer kit: "Add New Customer" for CUSTOMER.CREATE (POST /api/customers refuses without it too).
   const canCreate = usePermission("CUSTOMER.CREATE");
   const [adding, setAdding] = React.useState(false);
 
   const [result, setResult] = React.useState(null);
   const [loading, setLoading] = React.useState(true);
-  const [page, setPage] = React.useState(1);
-  const [search, setSearch] = React.useState("");
-  const [status, setStatus] = React.useState("");
-  const [sort, setSort] = React.useState("");
+  // customer-followups kit: page / search / status / sort are kept for this browser tab, so coming back from a
+  // customer, their ledger or their CRM follow-ups lands on the same list.
+  const saved = React.useMemo(() => {
+    try {
+      return JSON.parse(sessionStorage.getItem("rg.admin.customers.list") || "{}") || {};
+    } catch {
+      return {};
+    }
+  }, []);
+  const [page, setPage] = React.useState(Number(saved.page) > 0 ? Number(saved.page) : 1);
+  const [search, setSearch] = React.useState(typeof saved.search === "string" ? saved.search : "");
+  const [status, setStatus] = React.useState(typeof saved.status === "string" ? saved.status : "");
+  const [sort, setSort] = React.useState(typeof saved.sort === "string" ? saved.sort : "");
   const debouncedSearch = useDebounce(search, 350);
+  React.useEffect(() => {
+    sessionStorage.setItem("rg.admin.customers.list", JSON.stringify({ page, search, status, sort }));
+  }, [page, search, status, sort]);
 
   const load = React.useCallback(async () => {
     setLoading(true);
@@ -433,7 +447,21 @@ function AdminCustomersPage() {
                       }
                     },
                     "Ledger"
-                  )
+                  ),
+                  /* customer-followups kit: this customer's follow-ups on CRM -> Follow-ups */
+                  canFollowUps &&
+                    el(
+                      Button,
+                      {
+                        size: "sm",
+                        variant: "ghost",
+                        onClick: (event) => {
+                          event.stopPropagation();
+                          navigate("/admin/crm/follow-ups?customer=" + row.userId);
+                        }
+                      },
+                      "Follow-ups"
+                    )
                 )
               )
             )
@@ -590,6 +618,7 @@ function AdminCustomerDetailPage() {
   const canViewInvoices = usePermission("INVOICE.VIEW");
   const canViewWallet = usePermission("WALLET.VIEW");
   const canViewTickets = usePermission("TICKET.VIEW");
+  const canFollowUps = usePermission("CRM.VIEW"); // customer-followups kit
 
   const load = React.useCallback(async () => {
     if (!id) return;
@@ -720,6 +749,7 @@ function AdminCustomerDetailPage() {
         F,
         null,
         el(Button, { variant: "outline", onClick: () => navigate("/admin/billing/ledger/customer/" + customerId) }, "Ledger"),
+        canFollowUps && el(Button, { variant: "outline", onClick: () => navigate("/admin/crm/follow-ups?customer=" + customerId) }, "Follow-ups"), // customer-followups kit
         el(
           Button,
           { variant: "outline", onClick: () => navigate("/admin/customers") },

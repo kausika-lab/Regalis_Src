@@ -99,16 +99,14 @@ function hourOffset(hour) {
   return ((hour - DAY_START_HOUR) / (DAY_END_HOUR - DAY_START_HOUR)) * 100;
 }
 
-/** Where a booking or block sits on the 07:00–22:00 IST track. */
-function itemStyle(item) {
+/** Where a booking or block sits on the 07:00–22:00 IST track of the viewed day. */
+function itemStyle(item, viewDate) {
   const start = istClock(item.startUtc);
   const end = istClock(item.endUtc);
-  const dayStart = Date.UTC(
-    start.getUTCFullYear(),
-    start.getUTCMonth(),
-    start.getUTCDate(),
-    DAY_START_HOUR
-  );
+  /* block-date-range kit: measure from the viewed day, so a block that began on an earlier day fills it */
+  const dayStart = viewDate
+    ? Date.parse(`${viewDate}T${String(DAY_START_HOUR).padStart(2, "0")}:00:00Z`)
+    : Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate(), DAY_START_HOUR);
   const from = Math.max(0, (start.getTime() - dayStart) / 60000);
   const to = Math.min(SPAN_MINUTES, (end.getTime() - dayStart) / 60000);
   return {
@@ -298,7 +296,7 @@ function AdminCalendarPage() {
                       className:
                         `cal__item cal__item--${item.kind}` +
                         (item.bookingStatus === 1 ? " cal__item--pending" : ""),
-                      style: itemStyle(item),
+                      style: itemStyle(item, date),
                       title: item.title,
                       onClick: () => setSelected(item)
                     },
@@ -491,19 +489,29 @@ function AdminCalendarPage() {
 function BlockDialog({ date, workspaces, onClose, onDone }) {
   const toast = useToast();
   const [workspaceId, setWorkspaceId] = React.useState("");
+  /* block-date-range kit: one continuous block from fromDate+from to toDate+to */
+  const [fromDate, setFromDate] = React.useState(date);
+  const [toDate, setToDate] = React.useState(date);
   const [from, setFrom] = React.useState("09:00");
   const [to, setTo] = React.useState("12:00");
   const [reason, setReason] = React.useState("1");
   const [notes, setNotes] = React.useState("");
   const [saving, setSaving] = React.useState(false);
+  const rangeError =
+    !fromDate || !toDate || !from || !to
+      ? "Enter the From and To dates and times."
+      : `${toDate}T${to}` <= `${fromDate}T${from}`
+        ? "To date and time must be after From date and time."
+        : null;
 
   const save = async () => {
+    if (rangeError) return;
     setSaving(true);
     try {
       await calendarApi.block({
         workspaceId: Number(workspaceId),
-        startUtc: istToUtcIso(date, from),
-        endUtc: istToUtcIso(date, to),
+        startUtc: istToUtcIso(fromDate, from),
+        endUtc: istToUtcIso(toDate, to),
         blockReason: Number(reason),
         reasonNotes: notes || null
       });
@@ -520,13 +528,13 @@ function BlockDialog({ date, workspaces, onClose, onDone }) {
     Modal,
     {
       open: true,
-      title: `Block workspace · ${date}`,
+      title: fromDate === toDate ? `Block workspace · ${fromDate}` : `Block workspace · ${fromDate} to ${toDate}`,
       onClose,
       footer: el(
         F,
         null,
         el(Button, { variant: "ghost", onClick: onClose }, "Cancel"),
-        el(Button, { onClick: save, loading: saving, disabled: !workspaceId }, "Block")
+        el(Button, { onClick: save, loading: saving, disabled: !workspaceId || !!rangeError }, "Block")
       )
     },
     el(
@@ -547,10 +555,29 @@ function BlockDialog({ date, workspaces, onClose, onDone }) {
         "div",
         { className: "form-grid" },
         el(Input, {
+          label: "From Date",
+          type: "date",
+          required: true,
+          value: fromDate,
+          onChange: (event) => {
+            const value = event.target.value;
+            setFromDate(value);
+            if (value && toDate && toDate < value) setToDate(value);
+          }
+        }),
+        el(Input, {
           label: "From (IST)",
           type: "time",
           value: from,
           onChange: (event) => setFrom(event.target.value)
+        }),
+        el(Input, {
+          label: "To Date",
+          type: "date",
+          required: true,
+          min: fromDate || void 0,
+          value: toDate,
+          onChange: (event) => setToDate(event.target.value)
         }),
         el(Input, {
           label: "To (IST)",
@@ -573,8 +600,15 @@ function BlockDialog({ date, workspaces, onClose, onDone }) {
       el(
         "p",
         { style: { fontSize: "var(--font-size-xs)", color: "var(--text-muted)" } },
-        "A window with confirmed bookings cannot be blocked — cancel or reschedule them first."
-      )
+        "The workspace is blocked without a break from the From date and time to the To date and time. A window with confirmed bookings cannot be blocked — cancel or reschedule them first."
+      ),
+      rangeError && workspaceId
+        ? el(
+            "p",
+            { role: "alert", style: { fontSize: "var(--font-size-xs)", color: "var(--danger, #b42318)" } },
+            rangeError
+          )
+        : null
     )
   );
 }

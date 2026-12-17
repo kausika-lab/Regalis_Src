@@ -1,0 +1,75 @@
+### Regalis.Domain/Entities/Crm/CrmEntities.cs (class CrmVisitor)
+--- a/Regalis.Domain/Entities/Crm/CrmEntities.cs (class CrmVisitor)
++++ b/Regalis.Domain/Entities/Crm/CrmEntities.cs (class CrmVisitor)
+@@ -41,6 +41,12 @@
+ 
+ 	public long? LeadId { get; set; }
+ 
++	/// <summary>crm-visitor-email kit (16 Dec 2026): the customer account last signed in on this browser.</summary>
++	public long? UserId { get; set; }
++
++	/// <summary>When <see cref="UserId"/> was last set.</summary>
++	public DateTime? IdentifiedUtc { get; set; }
++
+ 	public DateTime? DeleteAfterUtc { get; set; }
+ 
+ 	public long? CreatedBy { get; set; }
+### Regalis.Application/Crm/CrmDtos.cs (record CrmVisitorRowDto)
+--- a/Regalis.Application/Crm/CrmDtos.cs (record CrmVisitorRowDto)
++++ b/Regalis.Application/Crm/CrmDtos.cs (record CrmVisitorRowDto)
+@@ -2,4 +2,4 @@
+ 
+ namespace Regalis.Application.Crm;
+ 
+-public record CrmVisitorRowDto(long VisitorId, string VisitorCode, DateTime FirstSeenUtc, DateTime LastSeenUtc, string CameFrom, string? LandingPage, int Pages, string? City, string? Device, int Visits, long? LeadId, string? LeadName, bool Highlight);
++public record CrmVisitorRowDto(long VisitorId, string VisitorCode, DateTime FirstSeenUtc, DateTime LastSeenUtc, string CameFrom, string? LandingPage, int Pages, string? City, string? Device, int Visits, long? LeadId, string? LeadName, bool Highlight, string? Email = null, string? EmailSource = null);
+### Regalis.Infrastructure/Services/Crm/CrmService.Insights.cs (ShapeVisitorsAsync)
+--- a/Regalis.Infrastructure/Services/Crm/CrmService.Insights.cs (ShapeVisitorsAsync)
++++ b/Regalis.Infrastructure/Services/Crm/CrmService.Insights.cs (ShapeVisitorsAsync)
+@@ -144,7 +144,13 @@
+ 			where v.LeadId.HasValue
+ 			select v.LeadId.Value).ToList();
+ 		IQueryable<CrmLead> source = Visible();
+-		Dictionary<long, string> leadNames = await source.Where((CrmLead l) => leadIds.Contains(l.LeadId)).ToDictionaryAsync((CrmLead l) => l.LeadId, (CrmLead l) => l.Name, ct);
++		var visibleLeads = await source.Where((CrmLead l) => leadIds.Contains(l.LeadId)).Select((CrmLead l) => new { l.LeadId, l.Name, l.Email }).ToListAsync(ct);
++		Dictionary<long, string> leadNames = visibleLeads.ToDictionary(l => l.LeadId, l => l.Name);
++		Dictionary<long, string?> leadEmails = visibleLeads.ToDictionary(l => l.LeadId, l => l.Email);
++		// crm-visitor-email kit: the email of the customer who signed in on this browser, else the lead's.
++		List<long> userIds = (from v in rows where v.UserId.HasValue select v.UserId.Value).Distinct().ToList();
++		Dictionary<long, string> userEmails = userIds.Count == 0 ? new Dictionary<long, string>()
++			: await db.Users.AsNoTracking().Where((User u) => userIds.Contains(u.UserId)).ToDictionaryAsync((User u) => u.UserId, (User u) => u.Email, ct);
+ 		return rows.Select((CrmVisitor v) =>
+ 		{
+ 			string text = ((v.SourceId.HasValue && sourceNames.TryGetValue(v.SourceId.Value, out var value)) ? value : "Direct");
+@@ -157,7 +163,19 @@
+ 				text = HostOf(v.Referrer) ?? text;
+ 			}
+ 			string leadName = ((!v.LeadId.HasValue) ? null : (leadNames.TryGetValue(v.LeadId.Value, out var value2) ? value2 : "a lead you cannot open"));
+-			return new CrmVisitorRowDto(v.VisitorId, "V-" + v.VisitorId, v.FirstSeenUtc, v.LastSeenUtc, text, v.LandingPage, v.PageViewCount, v.City, v.DeviceType, v.VisitCount, v.LeadId, leadName, !v.LeadId.HasValue && v.VisitCount >= 3);
++			string? email = null;
++			string? emailSource = null;
++			if (v.UserId.HasValue && userEmails.TryGetValue(v.UserId.Value, out var userEmail) && !string.IsNullOrWhiteSpace(userEmail))
++			{
++				email = userEmail;
++				emailSource = "Signed in";
++			}
++			else if (v.LeadId.HasValue && leadEmails.TryGetValue(v.LeadId.Value, out var leadEmail) && !string.IsNullOrWhiteSpace(leadEmail))
++			{
++				email = leadEmail;
++				emailSource = "Enquiry";
++			}
++			return new CrmVisitorRowDto(v.VisitorId, "V-" + v.VisitorId, v.FirstSeenUtc, v.LastSeenUtc, text, v.LandingPage, v.PageViewCount, v.City, v.DeviceType, v.VisitCount, v.LeadId, leadName, !v.LeadId.HasValue && v.VisitCount >= 3, email, emailSource);
+ 		}).ToList();
+ 	}
+ 
+### Regalis.Infrastructure/DependencyInjection.cs
+--- a/Regalis.Infrastructure/DependencyInjection.cs
++++ b/Regalis.Infrastructure/DependencyInjection.cs
+@@ -140,6 +140,7 @@
+ 		services.AddScoped<CrmEngine>();
+ 		services.AddScoped<ICrmService, CrmService>();
+ 		services.AddScoped<ICrmPublicService, CrmPublicService>();
++		services.AddScoped<Regalis.Application.Crm.VisitorEmail.ICrmVisitorIdentifyService, Regalis.Infrastructure.Services.Crm.VisitorEmail.CrmVisitorIdentifyService>();
+ 		services.AddScoped<CrmJobs>();
+ 		services.AddHostedService<CrmWorker>();
+ 		services.AddSingleton<WifiSecrets>();

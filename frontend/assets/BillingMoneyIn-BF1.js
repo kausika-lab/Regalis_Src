@@ -22,6 +22,11 @@ import {
 } from "./BillingShared-BF1.js";
 /* quotation-payment kit: the Payments screen's Quotations tab. */
 import { QuotationPaymentsPanel } from "./QuotationPayments-QP1.js";
+/* invoice-edit kit: + New invoice and Edit. */
+import { InvoiceEditor } from "./InvoiceEditor-IE1.js";
+const ieQuery = (name) => new URLSearchParams(window.location.search).get(name) === "1";
+/** Edit is offered while the invoice is Due, nothing is paid and it is not a booking invoice; the server has the last word. */
+const ieEditable = (inv) => (inv.status === 1 || inv.status === 6) && Number(inv.paidAmount) === 0 && !inv.bookingId;
 
 /* quotation-invoice kit (B4): payment status in the user's words. 1 Pending and 6 Sent are both Due (6 also shows "Sent"). */
 const INVOICE_STATUS = {
@@ -109,6 +114,7 @@ function InvoiceActions({ inv, onRecord, onChanged }) {
     inv.status === 2 ? e.jsx(Button, { size: "sm", variant: "outline", onClick: () => openLatestReceipt(inv.invoiceId, toast), children: "View receipt" }) : null,
     e.jsx(Button, { size: "sm", variant: "ghost", onClick: () => navigate(`/admin/billing/invoices/${inv.invoiceId}`), children: "View" }),
     canPrint ? e.jsx(Button, { size: "sm", variant: "ghost", onClick: () => api.download(`/invoices/${inv.invoiceId}/pdf`, null, pdfName(inv.invoiceNumber)).catch((x) => toast.error(errorText(x, "Could not download the PDF."))), children: "PDF" }) : null,
+    canEdit && ieEditable(inv) ? e.jsx(Button, { size: "sm", variant: "ghost", onClick: () => navigate(`/admin/billing/invoices/${inv.invoiceId}?edit=1`), children: "Edit" }) : null,
     canEdit && inv.status === 1 ? e.jsx(Button, { size: "sm", variant: "ghost", loading: busy, disabled: busy, onClick: send, children: "Mark sent" }) : null,
     canEdit && !cancelled && inv.paidAmount === 0 ? e.jsx(Button, { size: "sm", variant: "ghost", onClick: () => setCancelling(true), children: "Cancel" }) : null,
     cancelling ? e.jsx(ReasonModal, {
@@ -130,6 +136,7 @@ export function AdminInvoicesPageBF() {
   useStyles();
   const navigate = useNavigate();
   const canEdit = usePermission("INVOICE.EDIT");
+  const canCreate = usePermission("INVOICE.CREATE"); // invoice-edit kit
   const [search, setSearch] = React.useState("");
   const [status, setStatus] = React.useState("");
   const [overdue, setOverdue] = React.useState(false);
@@ -142,6 +149,8 @@ export function AdminInvoicesPageBF() {
     () => api.get("/invoices", { page, pageSize: 20, search: debounced.trim() || undefined, status: status || undefined, overdue: overdue || undefined }),
     [page, debounced, status, overdue]);
   const missingGstin = data?.items?.some((i) => !i.companyGstin);
+  if (canCreate && ieQuery("new")) return e.jsx(InvoiceEditor, { invoiceId: null,
+    onCancel: () => navigate("/admin/billing/invoices"), onDone: (saved) => navigate(`/admin/billing/invoices/${saved.invoiceId}`) });
 
   const columns = [
     { key: "number", header: "Invoice", render: (i) => e.jsxs("div", { children: [
@@ -163,10 +172,11 @@ export function AdminInvoicesPageBF() {
   return e.jsxs("div", { children: [
     e.jsx(PageHeader, {
       title: "Invoices",
-      description: "Every GST invoice issued by the system. An issued invoice is a snapshot — corrections are a cancellation, never an edit. Payments taken at the desk or by bank are recorded here.",
+      description: "Every GST invoice issued by the system. An invoice raised from a quotation, or typed in with + New invoice, can be edited until a payment is recorded; after that, corrections are a cancellation. Payments taken at the desk or by bank are recorded here.",
       actions: e.jsxs("div", { className: "bf-head-actions", children: [
         e.jsx(Button, { variant: "outline", onClick: () => navigate("/admin/billing/ledgers?type=customer"), children: "Outstanding & ageing" }),
-        canEdit ? e.jsx(Button, { variant: "outline", onClick: () => setTerms(true), children: "Terms & Conditions" }) : null
+        canEdit ? e.jsx(Button, { variant: "outline", onClick: () => setTerms(true), children: "Terms & Conditions" }) : null,
+        canCreate ? e.jsx(Button, { className: "btn--gold", onClick: () => navigate("/admin/billing/invoices?new=1"), "data-testid": "ie-new", children: "+ New invoice" }) : null
       ] })
     }),
     missingGstin ? e.jsx("div", { className: "bf-note bf-note--danger", style: { marginBottom: 16 }, children:
@@ -236,12 +246,15 @@ export function AdminInvoiceDetailPage() {
   const { id } = useParams();
   const canRecord = usePermission("PAYMENT.RECORD");
   const canPrint = usePermission("INVOICE.PRINT");
+  const canEditInvoice = usePermission("INVOICE.EDIT"); // invoice-edit kit
   const seesReminders = usePermission("COMPLIANCE.VIEW");
   const [recording, setRecording] = React.useState(false);
   const [tick, setTick] = React.useState(0);
   const [tab, setTab] = React.useState("payments");
   const { data: inv, loading, reload } = useLoad(() => api.get(`/invoices/${id}`), [id, tick]);
   const { data: reminders } = useLoad(() => (seesReminders ? api.get("/reminders/log", { documentType: "Invoice", documentId: id }) : Promise.resolve([])), [id, seesReminders]);
+  if (canEditInvoice && ieQuery("edit")) return e.jsx(InvoiceEditor, { key: id, invoiceId: Number(id),
+    onCancel: () => navigate(`/admin/billing/invoices/${id}`), onDone: () => { navigate(`/admin/billing/invoices/${id}`); setTick((t) => t + 1); } });
   if (!inv) return loading ? e.jsx(Spinner, { center: true }) : e.jsx(EmptyState, { title: "Invoice not found" });
   const cancelled = inv.status === 4 || inv.status === 5;
   return e.jsxs("div", { children: [
@@ -252,6 +265,7 @@ export function AdminInvoiceDetailPage() {
       actions: e.jsxs("div", { className: "bf-head-actions", children: [
         invoiceStatus(inv.status), inv.isOverdue ? pill("Overdue", "danger") : null,
         canPrint ? e.jsx(Button, { variant: "outline", onClick: () => api.download(`/invoices/${inv.invoiceId}/pdf`, null, pdfName(inv.invoiceNumber)).catch((x) => toast.error(errorText(x, "Could not download the PDF."))), children: "PDF" }) : null,
+        canEditInvoice && ieEditable(inv) ? e.jsx(Button, { variant: "outline", onClick: () => navigate(`/admin/billing/invoices/${inv.invoiceId}?edit=1`), "data-testid": "ie-edit", children: "Edit" }) : null,
         e.jsx(Button, { variant: "outline", onClick: () => navigate(`/admin/billing/ledger/customer/${inv.customerId}`), children: "Customer ledger" }),
         !cancelled && inv.outstandingAmount > 0 && canRecord ? e.jsx(Button, { className: "btn--gold", onClick: () => setRecording(true), children: "+ Record payment" }) : null
       ] })

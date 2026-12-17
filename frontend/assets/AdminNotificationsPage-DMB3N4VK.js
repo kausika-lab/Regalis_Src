@@ -79,6 +79,11 @@ const IconCart = icon("shopping-cart", [
   ["circle", { cx: "8", cy: "21", r: "1" }], ["circle", { cx: "19", cy: "21", r: "1" }],
   ["path", { d: "M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12" }],
 ]);
+/* compliance-alerts kit: icon for the Compliance type. */
+const IconCalendarClock = icon("calendar-clock", [
+  ["path", { d: "M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5" }], ["path", { d: "M16 2v4" }], ["path", { d: "M8 2v4" }],
+  ["path", { d: "M3 10h5" }], ["path", { d: "M17.5 17.5 16 16.3V14" }], ["circle", { cx: "16", cy: "16", r: "6" }],
+]);
 const IconMegaphone = icon("megaphone", [
   ["path", { d: "m3 11 18-5v12L3 14v-3z" }], ["path", { d: "M11.6 16.8a3 3 0 1 1-5.8-1.6" }],
 ]);
@@ -93,6 +98,7 @@ const TYPES = [
   { value: 6, label: "Account changes", icon: IconPencil, tone: "--color-info" },
   { value: 7, label: "Maintenance", icon: IconWrench, tone: "--text-secondary" },
   { value: 8, label: "Purchase", icon: IconCart, tone: "--text-secondary" },
+  { value: 9, label: "Compliance", icon: IconCalendarClock, tone: "--color-warning" }, // compliance-alerts kit
 ];
 const typeOf = (value) => TYPES.find((t) => t.value === value) ?? TYPES[0];
 
@@ -926,7 +932,7 @@ function ee() {
           }),
           e.jsx(SummaryCard, {
             label: "Needs action", value: summary ? summary.needsAction : "—", danger: true,
-            hint: "Tickets, payments and tasks", active: needsAction,
+            hint: "Tickets, payments, tasks and compliance", active: needsAction,
             onClick: () => { setTab("incoming"); setNeedsAction(true); setState(""); setDatePreset(""); },
           }),
           e.jsx(SummaryCard, {

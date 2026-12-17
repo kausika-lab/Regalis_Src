@@ -38,6 +38,7 @@ import { C as ConfirmDialog } from "./ConfirmDialog-Ct1kLH-J.js";
 import { E as EmptyState } from "./EmptyState-B4UbbVj4.js";
 import { f as fmtDateTime } from "./formatters-DFe5xCRi.js";
 import { ScheduleFormModal, ScheduleCompleteModal, RgDate, toIstInput, fromIstInput } from "./AdminHousekeepingPage-BVEQUG24.js";
+import { ChecklistImportDialog } from "./ChecklistImport-CI1.js"; /* checklist-import kit */
 
 // ── API ─────────────────────────────────────────────────────────────────────
 
@@ -1677,6 +1678,7 @@ function MonthlySheet({ me, options }) {
   const [items, setItems] = React.useState(null);
   const [busy, setBusy] = React.useState(() => new Set());
   const [editing, setEditing] = React.useState(null); // {} for a new task, or the task
+  const [importing, setImporting] = React.useState(false); // checklist-import kit
   const [untick, setUntick] = React.useState(null); // { task, day, work }
   const key = monthKey(year, month);
   const days = daysIn(year, month);
@@ -1862,6 +1864,7 @@ function MonthlySheet({ me, options }) {
         e.jsx(Select, { label: "Housekeeper", value: staff, placeholder: "All housekeepers", options: options.housekeepers.map((h) => ({ value: String(h.userId), label: h.fullName })), onChange: (ev) => setStaff(ev.target.value) }),
         e.jsx("span", { className: "mt-ms__spacer" }),
         e.jsx(Button, { variant: "outline", disabled: loading || rows.length === 0, onClick: () => printSheet({ year, month, rows, cells, staff: staffName }), children: "Print" }),
+        !denied && tasks !== null && e.jsx(Button, { variant: "outline", disabled: tasks === undefined, onClick: () => setImporting(true), children: "Import" }),
         !denied && tasks !== null && e.jsx(Button, { onClick: () => setEditing({}), children: "+ Add task" })
       ] }),
       denied
@@ -1907,6 +1910,12 @@ function MonthlySheet({ me, options }) {
                     canTick && e.jsx("span", { children: "Click a box to tick it; click a tick to clear it. Each tick is a work item you can verify under All work." })
                   ] })
                 ] }),
+      importing && Array.isArray(tasks) && e.jsx(ChecklistImportDialog, {
+        tasks,
+        options,
+        onClose: () => setImporting(false),
+        onImport: (change) => changeTasks(change)
+      }),
       editing && e.jsx(ChecklistTaskModal, {
         task: editing.id ? editing : null,
         options,

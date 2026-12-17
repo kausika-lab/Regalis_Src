@@ -56,16 +56,16 @@ test("a complete form has no errors", () => {
   assert.deepEqual(validateCustomer(good), {});
 });
 
-test("every Register-page required field is required here", () => {
+test("only name, email and mobile are required (16 Dec 2026: profile fields optional)", () => {
   const empty = Object.fromEntries(Object.keys(good).map((k) => [k, ""]));
   const e = validateCustomer(empty);
-  for (const k of ["fullName", "email", "mobileNumber", "addressLine1", "addressLine2", "postalCode", "city", "state", "country", "dateOfBirth", "gender"]) {
-    assert.ok(e[k], `${k} should be required`);
+  assert.deepEqual(Object.keys(e).sort(), ["email", "fullName", "mobileNumber"]);
+  const minimal = { ...empty, fullName: "Asha Rao", email: "asha@example.test", mobileNumber: "+919876543210" };
+  assert.deepEqual(validateCustomer(minimal), {});
+  const r = toRequest(minimal);
+  for (const k of ["addressLine1", "addressLine2", "postalCode", "city", "state", "country", "dateOfBirth", "gender"]) {
+    assert.equal(r[k], null, `${k} is sent as null when blank`);
   }
-  for (const k of ["companyName", "gstin", "defaultLocationId"]) assert.equal(e[k], undefined, `${k} is optional`);
-  assert.equal(e.postalCode, "Postal code is required.");
-  assert.equal(e.dateOfBirth, "Date of birth is required.");
-  assert.equal(e.gender, "Select a gender.");
 });
 
 test("PIN, date of birth, GSTIN, mobile and email rules", () => {
@@ -97,5 +97,5 @@ test("Customers page imports the dialog and shows the button only with CUSTOMER.
   assert.ok(/actions: canCreate\s*\?\s*el\(Button/.test(page));
   assert.ok(/canCreate && adding/.test(page));
   const sw = readFileSync(new URL("../sw.js", assets), "utf8");
-  assert.ok(sw.includes('{url:"assets/AdminAddCustomer-AAC1.js",revision:"admin-add-customer-1"}'));
+  assert.ok(sw.includes('{url:"assets/AdminAddCustomer-AAC1.js",revision:"admin-add-customer-2"}'));
 });

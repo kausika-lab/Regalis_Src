@@ -21,7 +21,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SHOTS = os.environ.get("SHOTS_DIR", os.path.join(HERE, "..", "evidence")); os.makedirs(SHOTS, exist_ok=True)
-BASE = "http://localhost:8080"
+BASE = os.environ.get("REGALIS_WEB_BASE", "http://localhost:8080")
 CHROME = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
 RUN = str(random.randint(10000, 99999))
 results = []
@@ -123,9 +123,11 @@ try:
     click("button", "Add New Customer")
     check("dialog opens, titled 'Add New Customer'", wait_for("document.querySelector('.modal .modal__title')?.textContent==='Add New Customer'", 10))
     labels = js("[...document.querySelectorAll('[data-testid=add-customer-form] .field__label')].map(l=>l.textContent.trim())") or []
-    want = ["Full name *", "Email *", "Mobile *", "Company (optional)", "Date of birth *", "Gender *", "Address line 1 *", "Address line 2 *",
-            "Postal code *", "City *", "State *", "Country *", "GST number (optional)", "Home location (optional)"]
-    check("dialog: the registration fields, required ones starred", [l.replace("\u00a0", " ") for l in labels] == want, labels)
+    # 16 Dec 2026: only name, email and mobile are required.
+    want = ["Full name *", "Email *", "Mobile *", "Company (optional)", "Date of birth (optional)", "Gender (optional)", "Address line 1 (optional)",
+            "Address line 2 (optional)", "Postal code (optional)", "City (optional)", "State (optional)", "Country (optional)",
+            "GST number (optional)", "Home location (optional)"]
+    check("dialog: the registration fields, only name / email / mobile starred", [l.replace("\u00a0", " ") for l in labels] == want, labels)
     check("dialog: says no email is sent and how the customer signs in", "No email is sent" in (js("document.querySelector('.modal').innerText") or "") and "Forgot password" in (js("document.querySelector('.modal').innerText") or ""))
     locs = js("[...document.querySelector('[data-testid=add-customer-form] [name=defaultLocationId]').options].length") or 0
     check("dialog: home locations listed", locs > 1, locs)
@@ -134,7 +136,7 @@ try:
     click(".modal button", "Add customer"); drain(1.2)
     errs = js("[...document.querySelectorAll('[data-testid=add-customer-form] .field__error')].map(e=>e.textContent)") or []
     shot("aac-02-empty-submit")
-    check("empty submit: an inline message under each of the 11 required fields", len(errs) == 11 and "Date of birth is required." in errs and "Select a gender." in errs, errs)
+    check("empty submit: inline messages under name, email and mobile only", len(errs) == 3 and "Name is required." in errs, errs)
     check("empty submit: nothing sent / created", one("SELECT COUNT(*) FROM MST_User") == n_before)
 
     # ---- duplicate email from the server -----------------------------------------------------------------
@@ -187,6 +189,25 @@ try:
           no_hscroll() and bool(js("(()=>{const b=document.querySelector('[data-testid=add-customer]');if(!b)return false;const r=b.getBoundingClientRect();return r.width>0&&r.right<=391})()")))
     shot("aac-06-list-390")
     viewport(1366)
+
+    # ---- only name, email and mobile (16 Dec 2026) --------------------------------------------------------
+    BARE_EMAIL = f"qa-aac-ui-{RUN}-bare@example.test"
+    go("/admin/customers", 3)
+    click("button", "Add New Customer")
+    wait_for("!!document.querySelector('[data-testid=add-customer-form]')", 10)
+    bare_phone = mobile_digits()
+    check("bare: name, email and mobile filled", fill({"fullName": f"QA AAC UI {RUN} bare", "email": BARE_EMAIL}, bare_phone) is True)
+    drain(0.4)
+    click(".modal button", "Add customer")
+    wait_for("location.pathname.match(/^\\/admin\\/customers\\/\\d+$/) !== null", 20)
+    drain(2.0)
+    bare_id = one(f"SELECT UserId FROM MST_User WHERE Email={q(BARE_EMAIL)} AND IsDeleted=0")
+    if bare_id: CREATED.append(int(bare_id))
+    shot("aac-06b-bare-created")
+    check("bare: created and its page opens", bool(bare_id) and js("location.pathname") == f"/admin/customers/{bare_id}", (js("location.pathname"), bare_id, toasts()))
+    row = sql(f"SELECT ISNULL(CONVERT(varchar(10),DateOfBirth),'~'), ISNULL(CONVERT(varchar(3),Gender),'~'), ISNULL(AddressLine1,'~'), ISNULL(PostalCode,'~'),"
+              f" ISNULL(City,'~'), ISNULL(State,'~'), ISNULL(Country,'~') FROM MST_User WHERE UserId={bare_id or 0}")
+    check("bare: DB has no date of birth, gender, address, PIN, city, state, country", bool(row) and row[0] == ["~"] * 7, row)
 
     # ---- without CUSTOMER.CREATE ---------------------------------------------------------------------------
     check("manager signed in", signin(MGR_EMAIL, MGR_PW), js("location.pathname"))

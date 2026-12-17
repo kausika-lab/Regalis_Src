@@ -15,7 +15,7 @@ import { fileURLToPath } from "url";
 
 const front = process.argv[2];
 if (!front) throw new Error("usage: node apply.mjs <frontend dir>");
-const REV = "admin-add-customer-1";
+const REV = "admin-add-customer-2";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const A = (f) => path.join(front, "assets", f);
 const changed = new Set();

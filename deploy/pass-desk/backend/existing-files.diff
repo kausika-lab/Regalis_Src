@@ -1,0 +1,123 @@
+Hand edits. The context lines were reconstructed from the shipped DLLs, not from the
+Regalis-live source, so match by the member being changed rather than by line number.
+Every edit is an insertion; nothing existing is rewritten.
+
+================================================================= 1. capacity
+
+--- a/src/Regalis.API/Regalis.API.Controllers/AvailabilityController.cs (as decompiled from api/)
++++ b/src/Regalis.API/Regalis.API.Controllers/AvailabilityController.cs
+@@
+ 	[HttpPost("check")]
+ 	[HasPermission("BOOKING.VIEW")]
+ 	public async Task<IActionResult> Check([FromBody] AvailabilityCheckRequest request, CancellationToken ct)
+ 	{
+ 		return OkEnvelope(await availabilityService.CheckAsync(request, ct));
+ 	}
++
++	/// <summary>
++	/// Desks left on one day, day passes that hold no desk of their own included.
++	/// The Book Pass screen greys its plan cards on this.
++	/// </summary>
++	[HttpGet("day-capacity")]
++	[HasPermission("BOOKING.VIEW")]
++	[ProducesResponseType(typeof(ApiResponse<DeskDayCapacityDto>), 200)]
++	public async Task<IActionResult> GetDayCapacity(
++		[FromQuery] int locationId,
++		[FromQuery] int workspaceTypeId,
++		[FromQuery] DateOnly date,
++		CancellationToken ct)
++	{
++		return OkEnvelope(await deskCapacityService.GetDayCapacityAsync(locationId, workspaceTypeId, date, ct));
++	}
+
+(Add `IDeskCapacityService deskCapacityService` to the primary constructor and
+ `using Regalis.Application.Availability;` to the file.)
+
+================================================================= 2. desk selection
+
+--- a/src/Regalis.API/Regalis.API.Controllers/PassesController.cs (as decompiled from api/)
++++ b/src/Regalis.API/Regalis.API.Controllers/PassesController.cs
+@@
+ 	[HttpPost("purchase")]
+ 	[HasPermission("PASS.CREATE")]
+ 	public async Task<IActionResult> Purchase([FromBody] PurchasePassRequest request, CancellationToken ct)
+ 	{
+ 		return OkEnvelope(await passService.PurchaseAsync(request, ct));
+ 	}
++
++	/// <summary>
++	/// The desks a day pass may hold, taken ones included and flagged. An empty list
++	/// means this plan takes no desk (membership, Virtual Office).
++	/// </summary>
++	/// <remarks>
++	/// The Book Pass screen also uses this route as its capability probe: an API
++	/// without it answers 404 and the screen hides the picker, so the front end can
++	/// ship before this does.
++	/// </remarks>
++	[HttpGet("desk-options")]
++	[HasPermission("PASS.CREATE")]
++	[ProducesResponseType(typeof(ApiResponse<IReadOnlyList<PassDeskOptionDto>>), 200)]
++	public async Task<IActionResult> GetDeskOptions(
++		[FromQuery] int locationId,
++		[FromQuery] int passPlanId,
++		[FromQuery] DateOnly date,
++		CancellationToken ct)
++	{
++		return OkEnvelope(await passDeskService.GetDeskOptionsAsync(locationId, passPlanId, date, ct));
++	}
+
+(Add `IPassDeskService passDeskService` to the primary constructor and
+ `using Regalis.Application.Passes;` to the file.)
+
+--- a/src/Regalis.Application/Regalis.Application.Passes/PurchasePassRequest.cs (as decompiled from api/)
++++ b/src/Regalis.Application/Regalis.Application.Passes/PurchasePassRequest.cs
+@@
+-public record PurchasePassRequest(int PassPlanId, DateTime? ValidFrom, string PaymentMethod, string? GatewayOrderId = null, string? GatewayPaymentId = null, string? GatewaySignature = null, IReadOnlyList<int>? OfferIds = null, string? CouponCode = null);
++public record PurchasePassRequest(int PassPlanId, DateTime? ValidFrom, string PaymentMethod, string? GatewayOrderId = null, string? GatewayPaymentId = null, string? GatewaySignature = null, IReadOnlyList<int>? OfferIds = null, string? CouponCode = null, int? WorkspaceId = null);
+
+(Optional and last, so every existing caller compiles and keeps working. A pass
+ bought without one holds no desk, exactly as every pass does today.)
+
+--- a/src/Regalis.Application/Regalis.Application.Passes/CustomerPassDto.cs (as decompiled from api/)
++++ b/src/Regalis.Application/Regalis.Application.Passes/CustomerPassDto.cs
+@@ add three optional members, read from the holding booking (My Passes shows them)
+-..., bool IsPayLater = false, DateTime? PaymentDueUtc = null);
++..., bool IsPayLater = false, DateTime? PaymentDueUtc = null, int? WorkspaceId = null, string? WorkspaceCode = null, string? WorkspaceName = null);
+
+--- a/src/Regalis.Infrastructure/Regalis.Infrastructure.Services/PassService.cs (as decompiled from api/)
++++ b/src/Regalis.Infrastructure/Regalis.Infrastructure.Services/PassService.cs
+@@ PurchaseAsync: INSIDE the transaction that writes the pass, invoice and payment,
+@@ immediately after the CustomerPass row is saved and has its id:
+ 		await db.SaveChangesAsync(ct);
++
++		/* A day pass that names a desk holds it with a real booking, so every screen
++		   that already understands bookings understands the pass. Inside this
++		   transaction: if the desk was taken a moment ago the whole purchase rolls
++		   back and the member is not charged. */
++		if (plan.PassType == PassType.DayPass && request.WorkspaceId is int deskId)
++		{
++			await passDeskService.HoldDeskAsync(
++				pass.CustomerPassId,
++				deskId,
++				paidInFull: !isPayLater,
++				cancellationToken: ct);
++		}
+
+@@ CancelAsync, after the pass is marked Cancelled and the refund is written:
++		await passDeskService.ReleaseDeskAsync(pass.CustomerPassId, "Pass cancelled.", ct);
+
+@@ wherever an unpaid pay-later pass is released (the pass expiry worker), after the
+@@ pass status is set:
++		await passDeskService.ReleaseDeskAsync(pass.CustomerPassId, "Pay-later pass not paid.", ct);
+
+(Inject `IPassDeskService passDeskService`. If the local for the new pass is not
+ called `pass`, or pay-later is not called `isPayLater`, match by meaning.)
+
+================================================================= 3. registration
+
+--- a/src/Regalis.Infrastructure/Regalis.Infrastructure/DependencyInjection.cs (as decompiled from api/)
++++ b/src/Regalis.Infrastructure/Regalis.Infrastructure/DependencyInjection.cs
+@@
+ 		services.AddScoped<IAvailabilityService, AvailabilityService>();
++		services.AddScoped<IDeskCapacityService, DeskCapacityService>();
++		services.AddScoped<IPassDeskService, PassDeskService>();

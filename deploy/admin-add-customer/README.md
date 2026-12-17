@@ -8,6 +8,31 @@ admin-booking, quotation-payment, po-last-used-defaults and meeting-room-slots).
 (admin-customer kit), the profile fields on `UserDetailDto` (customer-profile-fields) and the Customers page chunk
 `AdminCustomersPages-IA5T7i_C.js` as the earlier kits left it (its text is this kit's anchors).
 
+## 16 Dec 2026 change: profile fields optional
+
+Asked: "When an admin manually adds a customer, make Date of Birth, Gender, Address, PIN Code, City, State and
+Country optional."
+
+- Now **required: full name, email, mobile** only. Date of birth, gender, address line 1 and 2, postal code, city,
+  state and country are optional (labels say "(optional)", no star). When one is filled in, its old format rule still
+  applies (6-digit PIN not starting 0, date of birth in the past, gender from the list, the length limits).
+- Blank fields are sent and stored as `NULL`; `Address` is composed only from the parts given (left `NULL` if none).
+- A customer added without them has an incomplete profile (`IsProfileComplete` false), so at first sign-in they go
+  through Onboarding and fill those details in themselves, as a Google sign-up does.
+- Changed: `AdminAddCustomerContracts.cs` (request fields nullable, required rules removed),
+  `frontend/assets/AdminAddCustomer-AAC1.js` (rules, request body, labels), `sw.js` revision `admin-add-customer-2`
+  (`apply.mjs` REV), the three tests. `AdminCustomerCreateService.cs` unchanged (it already handled nulls). Only
+  `Regalis.Application.dll` changes in the API build.
+- Tests (16 Dec, against a copy of the Dev API with the new DLL on :82 and the site on :8082):
+  `admin-add-customer.test.mjs` 5/5; `ui_admin_add_customer.py` **27/27** (adds: only name / email / mobile ->
+  created, DB has `NULL`s); `e2e_admin_add_customer.py` **38/39** (adds 7b-7e: bare create, `NULL`s, partial
+  address composed). The one failure, 3b, is the test environment: the API was started with `Otp__Channel=Console`,
+  so the Forgot-password code went to the API log ("DEV OTP ... (ForgotPassword)") instead of the mail sink.
+  The scripts now take `REGALIS_API_BASE` / `REGALIS_WEB_BASE` (default :81 / :8080).
+- **Production** has the 1 Dec version (required fields). To deploy: rebuild the API with the new
+  `AdminAddCustomerContracts.cs` and copy `Regalis.Application.dll`; copy `AdminAddCustomer-AAC1.js` and bump its
+  `sw.js` revision (or rerun `apply.mjs`). No database step. Rollback: previous DLL, chunk and `sw.js`.
+
 ## What was asked
 
 "In the Admin Portal > Customers page, there is currently no option to manually add a new customer. Add an
@@ -45,11 +70,11 @@ The fields a customer gives on the Register page, with the Register page's rules
 | Email | yes | valid email, up to 256; not used by any account (any case) |
 | Mobile | yes | PhoneField: country code + number (India: 10 digits starting 6-9), stored "+91XXXXXXXXXX"; not used by any account (+91 and 10-digit forms are the same number) |
 | Company | no | up to 200 |
-| Date of birth | yes | in the past |
-| Gender | yes | Male, Female, Prefer not to say (1, 2, 4), as on the Register page |
-| Address line 1, Address line 2 | yes | up to 200 |
-| Postal code | yes | 6-digit PIN, not starting with 0 |
-| City, State, Country | yes | up to 100 |
+| Date of birth | no (16 Dec) | in the past |
+| Gender | no (16 Dec) | Male, Female, Prefer not to say (1, 2, 4), as on the Register page |
+| Address line 1, Address line 2 | no (16 Dec) | up to 200 |
+| Postal code | no (16 Dec) | 6-digit PIN, not starting with 0 |
+| City, State, Country | no (16 Dec) | up to 100 |
 | GST number | no | 15-character GSTIN; stored upper-case |
 | Home location | no | an active location (`DefaultLocationId`); the Register page does not ask it, `CreateUserRequest` carries it |
 

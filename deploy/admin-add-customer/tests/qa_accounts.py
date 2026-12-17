@@ -13,7 +13,7 @@ revoked, so they can no longer sign in. Refuses to run against anything but loca
 RegalisWorkSpace_Dev."""
 import base64, hashlib, json, os, secrets, socket, string, subprocess, time, urllib.error, urllib.request
 
-API = "http://127.0.0.1:81/api"
+API = os.environ.get("REGALIS_API_BASE", "http://127.0.0.1:81") + "/api"
 DB_SERVER, DB_NAME = r"localhost\SQLEXPRESS2025", "RegalisWorkSpace_Dev"
 SQL = ["sqlcmd", "-S", DB_SERVER, "-E", "-C", "-d", DB_NAME, "-I", "-b", "-h", "-1", "-W", "-s", "|"]
 assert DB_NAME.endswith("_Dev"), "local Dev only"

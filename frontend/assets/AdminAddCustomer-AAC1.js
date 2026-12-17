@@ -5,8 +5,9 @@
  * POST /api/customers (CUSTOMER.CREATE) always makes a customer account with a random password
  * nobody is told, and sends no email. The customer signs in with "Forgot password" or Google.
  *
- * Required: full name, email, mobile (country code + number), address line 1 and 2, PIN code,
- * city, state, country, date of birth, gender. Optional: company, GSTIN, home location.
+ * Required: full name, email, mobile (country code + number). Optional: company, date of birth,
+ * gender, address line 1 and 2, PIN code, city, state, country, GSTIN, home location (16 Dec 2026:
+ * the profile fields are no longer required here; their format rules still apply when filled in).
  * The server's field errors (duplicate email / mobile, validation) are shown under the fields.
  *
  * Hand-maintained chunk, imported by AdminCustomersPages-IA5T7i_C.js; bump its revision in sw.js
@@ -76,7 +77,7 @@ const todayLocal = () => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
 
-/** The Register page's rules (RegisterPage schema), field by field. */
+/** The Register page's rules (RegisterPage schema), field by field; only name, email and mobile are required. */
 export function validateCustomer(v) {
   const e = {};
   const req = (k, msg) => {
@@ -92,21 +93,14 @@ export function validateCustomer(v) {
   const ph = phoneError(v.mobileNumber);
   if (ph) e.mobileNumber = ph;
   max("companyName", 200);
-  req("addressLine1", "Address line 1 is required.");
   max("addressLine1", 200);
-  req("addressLine2", "Address line 2 is required.");
   max("addressLine2", 200);
-  req("city", "City is required.");
   max("city", 100);
-  req("state", "State is required.");
   max("state", 100);
-  req("country", "Country is required.");
   max("country", 100);
-  if (!String(v.postalCode ?? "").trim()) e.postalCode = "Postal code is required.";
-  else if (!PIN_RE.test(v.postalCode.trim())) e.postalCode = "Enter a valid 6-digit PIN code.";
-  if (!v.dateOfBirth) e.dateOfBirth = "Date of birth is required.";
-  else if (!(new Date(v.dateOfBirth) < new Date())) e.dateOfBirth = "Date of birth must be in the past.";
-  if (!v.gender) e.gender = "Select a gender.";
+  const pin = String(v.postalCode ?? "").trim();
+  if (pin && !PIN_RE.test(pin)) e.postalCode = "Enter a valid 6-digit PIN code.";
+  if (v.dateOfBirth && !(new Date(v.dateOfBirth) < new Date())) e.dateOfBirth = "Date of birth must be in the past.";
   const g = String(v.gstin ?? "").trim().toUpperCase();
   if (g && !GSTIN_RE.test(g)) e.gstin = "Enter a valid 15-character GSTIN.";
   return e;
@@ -120,12 +114,12 @@ export function toRequest(v) {
     email: t(v.email),
     mobileNumber: t(v.mobileNumber),
     companyName: t(v.companyName) || null,
-    addressLine1: t(v.addressLine1),
-    addressLine2: t(v.addressLine2),
-    city: t(v.city),
-    state: t(v.state),
-    country: t(v.country),
-    postalCode: t(v.postalCode),
+    addressLine1: t(v.addressLine1) || null,
+    addressLine2: t(v.addressLine2) || null,
+    city: t(v.city) || null,
+    state: t(v.state) || null,
+    country: t(v.country) || null,
+    postalCode: t(v.postalCode) || null,
     dateOfBirth: v.dateOfBirth || null,
     gender: v.gender ? Number(v.gender) : null,
     gstin: t(v.gstin).toUpperCase() || null,
@@ -263,14 +257,13 @@ export function AddCustomerDialog({ onClose, onCreated }) {
           onChange: (v) => set("mobileNumber", v)
         }),
         el(Input, { label: "Company (optional)", maxLength: 200, name: "companyName", ...bind("companyName") }),
-        el(Input, { label: "Date of birth", type: "date", required: true, max: todayLocal(), name: "dateOfBirth", ...bind("dateOfBirth") }),
-        el(Select, { label: "Gender", required: true, placeholder: "Select gender", options: GENDERS, name: "gender", ...bind("gender") }),
+        el(Input, { label: "Date of birth (optional)", type: "date", max: todayLocal(), name: "dateOfBirth", ...bind("dateOfBirth") }),
+        el(Select, { label: "Gender (optional)", placeholder: "Select gender", options: GENDERS, name: "gender", ...bind("gender") }),
         el("div", { style: sectionStyle }, "Address"),
-        el(Input, { label: "Address line 1", required: true, maxLength: 200, placeholder: "Flat / building / street", name: "addressLine1", ...bind("addressLine1") }),
-        el(Input, { label: "Address line 2", required: true, maxLength: 200, placeholder: "Area / landmark", name: "addressLine2", ...bind("addressLine2") }),
+        el(Input, { label: "Address line 1 (optional)", maxLength: 200, placeholder: "Flat / building / street", name: "addressLine1", ...bind("addressLine1") }),
+        el(Input, { label: "Address line 2 (optional)", maxLength: 200, placeholder: "Area / landmark", name: "addressLine2", ...bind("addressLine2") }),
         el(Input, {
-          label: "Postal code",
-          required: true,
+          label: "Postal code (optional)",
           inputMode: "numeric",
           maxLength: 6,
           placeholder: "6-digit PIN code",
@@ -278,9 +271,9 @@ export function AddCustomerDialog({ onClose, onCreated }) {
           ...bind("postalCode"),
           onChange: (ev) => set("postalCode", ev.target.value.replace(/\D/g, "").slice(0, 6))
         }),
-        el(Input, { label: "City", required: true, maxLength: 100, name: "city", ...bind("city") }),
-        el(Input, { label: "State", required: true, maxLength: 100, name: "state", ...bind("state") }),
-        el(Input, { label: "Country", required: true, maxLength: 100, name: "country", ...bind("country") }),
+        el(Input, { label: "City (optional)", maxLength: 100, name: "city", ...bind("city") }),
+        el(Input, { label: "State (optional)", maxLength: 100, name: "state", ...bind("state") }),
+        el(Input, { label: "Country (optional)", maxLength: 100, name: "country", ...bind("country") }),
         el("div", { style: sectionStyle }, "Billing and location"),
         el(Input, {
           label: "GST number (optional)",

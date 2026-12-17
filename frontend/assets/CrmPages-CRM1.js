@@ -29,6 +29,7 @@ import { P as PageHeader } from "./PageHeader-Y96MMVry.js";
 import { C as Checkbox } from "./Checkbox-CO1-Cn20.js";
 import { E as EmptyState } from "./EmptyState-B4UbbVj4.js";
 import { useCustomerFollowUps, customerBoardStats, CustomerFollowUpsSection, CustomerFuCard, CustomerDoneDialog } from "./CustomerFollowUps-CF1.js";
+import { LeadsTrend } from "./CrmTrendChart-CR1.js";
 
 /* ---------------------------------------------------------------------------------------- */
 /* helpers                                                                                     */
@@ -1619,7 +1620,7 @@ export function CrmVisitorsPage() {
       "div",
       { className: "crm-panel crm-panel--grey" },
       el("b", null, "What a visit can and cannot tell you. "),
-      "A visit gives where they came from (Google, Instagram, a tagged link, or Direct), the pages they read and for how long, their device, and whether they have been before. It never gives a name, an email, a phone number or the words they typed into Google. A visitor becomes a person only when they fill in the enquiry form, ask for a callback, tap the WhatsApp button or book."
+      "A visit gives where they came from (Google, Instagram, a tagged link, or Direct), the pages they read and for how long, their device, and whether they have been before. It never gives a name, a phone number or the words they typed into Google. The email shows only once they sign in to the portal on that browser, or give it in the enquiry or callback form. A visitor becomes a person only when they fill in the enquiry form, ask for a callback, tap the WhatsApp button or book."
     ),
     !data
       ? el(Spinner, { center: true })
@@ -1680,7 +1681,7 @@ export function CrmVisitorsPage() {
                   el(
                     "table",
                     { className: "crm-table" },
-                    el("thead", null, el("tr", null, ["Visitor", "First seen", "Came from", "Landed on", "Pages", "Device · city", "Visits", "Did they enquire?"].map((h) => el("th", { key: h }, h)))),
+                    el("thead", null, el("tr", null, ["Visitor", "Email", "First seen", "Came from", "Landed on", "Pages", "Device · city", "Visits", "Did they enquire?"].map((h) => el("th", { key: h }, h)))),
                     el(
                       "tbody",
                       null,
@@ -1689,13 +1690,14 @@ export function CrmVisitorsPage() {
                           "tr",
                           { key: v.visitorId, className: v.highlight ? "crm-row--new" : "", style: { cursor: "pointer" }, onClick: (e) => { if (!e.target.closest("a")) open(v.visitorId); } },
                           el("td", null, v.visitorCode),
+                          el("td", null, v.email ? el(F, null, el("span", { style: { overflowWrap: "anywhere" } }, v.email), el("div", { style: MUTED }, v.emailSource === "Signed in" ? "signed in" : "from enquiry")) : el("span", { style: MUTED }, "—")),
                           el("td", null, fmtDT(v.firstSeenUtc)),
                           el("td", null, v.cameFrom),
                           el("td", null, v.landingPage || "—"),
                           el("td", null, v.pages),
                           el("td", null, [v.device, v.city].filter(Boolean).join(" · ") || "—"),
                           el("td", null, v.visits),
-                          el("td", null, v.leadId ? el(F, null, "Yes — ", el(Link, { to: `/admin/crm/leads/${v.leadId}` }, v.leadName)) : v.highlight ? el("b", null, `Not yet — visit ${v.visits}`) : el("span", { style: MUTED }, "Anonymous"))
+                          el("td", null, v.leadId ? el(F, null, "Yes — ", el(Link, { to: `/admin/crm/leads/${v.leadId}` }, v.leadName)) : v.highlight ? el("b", null, `Not yet — visit ${v.visits}`) : el("span", { style: MUTED }, v.email ? "Not yet" : "Anonymous"))
                         )
                       )
                     )
@@ -1721,6 +1723,7 @@ export function CrmVisitorsPage() {
         el(
           "dl",
           { className: "crm-dl" },
+          el("dt", null, "Email"), el("dd", null, detail.row.email ? `${detail.row.email} (${detail.row.emailSource === "Signed in" ? "signed in" : "from enquiry"})` : "Not known"),
           el("dt", null, "First seen"), el("dd", null, fmtDT(detail.row.firstSeenUtc)),
           el("dt", null, "Came from"), el("dd", null, detail.row.cameFrom),
           el("dt", null, "Tags"), el("dd", null, [detail.utmSource, detail.utmMedium, detail.utmCampaign].filter(Boolean).join(" · ") || "none"),
@@ -1745,12 +1748,42 @@ export function CrmReportsPage() {
   const ago = new Date(Date.now() + 330 * 60000 - 89 * 864e5).toISOString().slice(0, 10);
   const [range, setRange] = React.useState({ from: ago, to: today });
   const [rep, setRep] = React.useState(null);
+  // crm-report-charts kit (16 Dec 2026): Source / Owner filters for the whole page, "Leads over time" chart.
+  const [sourceId, setSourceId] = React.useState("");
+  const [ownerId, setOwnerId] = React.useState("");
+  const [step, setStep] = React.useState("auto");
+  const [lists, setLists] = React.useState(null);
+  const [trend, setTrend] = React.useState(null);
+  const [trendErr, setTrendErr] = React.useState(null);
+  const params = { ...range, ...(sourceId !== "" ? { sourceId } : {}), ...(ownerId !== "" ? { ownerId } : {}) };
   React.useEffect(() => {
-    const p = { params: range };
+    unwrap(http.get("/crm/reports/filters")).then(setLists).catch(() => setLists({ sources: [], owners: [] }));
+  }, []);
+  React.useEffect(() => {
+    let live = true;
+    const p = { params };
     Promise.all(["sources", "funnel", "response-times", "owners"].map((k) => unwrap(http.get(`/crm/reports/${k}`, p))))
-      .then(([sources, funnel, response, owners]) => setRep({ sources, funnel, response, owners }))
-      .catch((e) => toast.error(errMsg(e, "Could not load the reports.")));
-  }, [range.from, range.to]);
+      .then(([sources, funnel, response, owners]) => live && setRep({ sources, funnel, response, owners }))
+      .catch((e) => live && toast.error(errMsg(e, "Could not load the reports.")));
+    return () => {
+      live = false;
+    };
+  }, [range.from, range.to, sourceId, ownerId]);
+  React.useEffect(() => {
+    let live = true;
+    setTrendErr(null);
+    unwrap(http.get("/crm/reports/trend", { params: { ...params, step } }))
+      .then((t) => live && setTrend(t))
+      .catch((e) => {
+        if (!live) return;
+        setTrend(null);
+        setTrendErr(errMsg(e, "Could not load the chart."));
+      });
+    return () => {
+      live = false;
+    };
+  }, [range.from, range.to, sourceId, ownerId, step]);
+  const opts = (list, all) => [{ value: "", label: all }, ...(list || []).map((o) => ({ value: String(o.id), label: o.name }))];
   const maxConv = Math.max(1, ...(rep?.sources.rows || []).map((r) => Number(r.conversion)));
   const maxResp = Math.max(1, ...(rep?.response.rows || []).map((r) => Number(r.wonPercent)));
   const table = (heads, rows) =>
@@ -1761,14 +1794,23 @@ export function CrmReportsPage() {
     el(PageHeader, {
       title: "CRM Reports",
       description: "Which source brings paying customers, where people drop out, how fast we reply, and how each person is doing.",
-      actions: el(Button, { variant: "outline", onClick: () => download("/crm/reports/export", range, "crm_reports.xlsx").catch(() => toast.error("Export failed.")) }, "Export to Excel")
+      actions: el(Button, { variant: "outline", onClick: () => download("/crm/reports/export", params, "crm_reports.xlsx").catch(() => toast.error("Export failed.")) }, "Export to Excel")
     }),
     el(
       "div",
-      { className: "crm-filters", style: { gridTemplateColumns: "repeat(2, minmax(0, 200px))" } },
+      { className: "crm-filters", style: { gridTemplateColumns: "repeat(auto-fit, minmax(150px, 210px))" }, "data-testid": "crm-report-filters" },
       el(Input, { label: "From", type: "date", value: range.from, onChange: (e) => setRange((r) => ({ ...r, from: e.target.value })) }),
-      el(Input, { label: "To", type: "date", value: range.to, onChange: (e) => setRange((r) => ({ ...r, to: e.target.value })) })
+      el(Input, { label: "To", type: "date", value: range.to, onChange: (e) => setRange((r) => ({ ...r, to: e.target.value })) }),
+      el(Select, { label: "Source", name: "sourceId", value: sourceId, options: opts(lists?.sources, "All sources"), onChange: (e) => setSourceId(e.target.value) }),
+      el(Select, { label: "Owner", name: "ownerId", value: ownerId, options: opts(lists?.owners, "Everyone"), onChange: (e) => setOwnerId(e.target.value) })
     ),
+    el(
+      Card,
+      { title: "Leads over time" },
+      el(LeadsTrend, { trend, step, onStep: setStep, error: trendErr }),
+      el("p", { className: "crm-note" }, "Each line counts what happened in that period: New = leads created, Won = leads converted to customers, Lost = leads closed as lost. The tables below count the leads created in the dates chosen, so a lead created earlier and won inside them is on the Won line but not in the tables.")
+    ),
+    el("div", { style: { height: 12 } }),
     !rep
       ? el(Spinner, { center: true })
       : el(
@@ -1801,7 +1843,7 @@ export function CrmReportsPage() {
             Card,
             { title: "Where people drop out" },
             table(["Step", "Where the number comes from", "Count", "Lost at this step"], rep.funnel.rows.map((r) => el("tr", { key: r.step }, el("td", null, r.step), el("td", { style: MUTED }, r.basis), el("td", null, r.count), el("td", null, r.lostPercent != null ? r.lostPercent + "%" : "—")))),
-            el("p", { className: "crm-note" }, "The third step matters most: leads that never got a reply had already asked. It is the cheapest number on this page to fix.")
+            el("p", { className: "crm-note" }, "The third step matters most: leads that never got a reply had already asked. It is the cheapest number on this page to fix." + (ownerId !== "" ? " Website visits belong to no owner, so the Owner filter does not change the first row." : ""))
           ),
           el("div", { style: { height: 12 } }),
           el(

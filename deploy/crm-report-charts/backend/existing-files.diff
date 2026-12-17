@@ -1,0 +1,92 @@
+### Regalis.Application/Crm/CrmDtos.cs (class CrmReportRequest)
+--- a/Regalis.Application/Crm/CrmDtos.cs (class CrmReportRequest)
++++ b/Regalis.Application/Crm/CrmDtos.cs (class CrmReportRequest)
+@@ -7,4 +7,10 @@
+ 	public DateOnly? From { get; set; }
+ 
+ 	public DateOnly? To { get; set; }
++
++	/// <summary>crm-report-charts kit (16 Dec 2026): only leads from this source (none = all).</summary>
++	public int? SourceId { get; set; }
++
++	/// <summary>crm-report-charts kit: only leads held by this user; 0 = unassigned (none = all).</summary>
++	public long? OwnerId { get; set; }
+ }
+### Regalis.Infrastructure/Services/Crm/CrmService.Insights.cs (reports)
+--- a/Regalis.Infrastructure/Services/Crm/CrmService.Insights.cs (reports)
++++ b/Regalis.Infrastructure/Services/Crm/CrmService.Insights.cs (reports)
+@@ -218,9 +218,10 @@
+ 		return (From: dateOnly3, To: dateOnly2, FromUtc: IstClock.ToUtc(dateOnly3.ToDateTime(TimeOnly.MinValue)), ToUtc: IstClock.ToUtc(dateOnly2.AddDays(1).ToDateTime(TimeOnly.MinValue)));
+ 	}
+ 
+-	private Task<List<CrmLead>> LeadsCreatedAsync(DateTime fromUtc, DateTime toUtc, CancellationToken ct)
++	private Task<List<CrmLead>> LeadsCreatedAsync(CrmReportRequest request, DateTime fromUtc, DateTime toUtc, CancellationToken ct)
+ 	{
+-		return (from l in db.Set<CrmLead>().AsNoTracking()
++		// crm-report-charts kit (16 Dec 2026): the page's Source / Owner filter applies to every report.
++		return (from l in Regalis.Infrastructure.Services.Crm.ReportCharts.CrmReportChartsService.ApplyFilters(db.Set<CrmLead>().AsNoTracking(), request)
+ 			where l.CreatedDate >= fromUtc && l.CreatedDate < toUtc
+ 			select l).ToListAsync(ct);
+ 	}
+@@ -229,7 +230,7 @@
+ 	{
+ 		EnsureStaff();
+ 		(DateOnly From, DateOnly To, DateTime FromUtc, DateTime ToUtc) range = Range(request);
+-		List<CrmLead> leads = await LeadsCreatedAsync(range.FromUtc, range.ToUtc, ct);
++		List<CrmLead> leads = await LeadsCreatedAsync(request, range.FromUtc, range.ToUtc, ct);
+ 		Dictionary<int, string> sources = await db.Set<CrmSource>().AsNoTracking().ToDictionaryAsync((CrmSource s) => s.SourceId, (CrmSource s) => s.Name, ct);
+ 		List<long> customerIds = (from l in leads
+ 			where l.CustomerId.HasValue && l.ConvertedUtc.HasValue
+@@ -303,10 +304,21 @@
+ 	{
+ 		EnsureStaff();
+ 		(DateOnly From, DateOnly To, DateTime FromUtc, DateTime ToUtc) range = Range(request);
+-		int visits = await (from p in db.Set<CrmPageView>().AsNoTracking()
++		// crm-report-charts kit: with a Source filter, only visitors from that source ("Direct" also takes visitors with no source).
++		IQueryable<CrmPageView> viewsQ = db.Set<CrmPageView>().AsNoTracking();
++		if (request.SourceId is > 0)
++		{
++			int sid = request.SourceId.Value;
++			bool direct = await db.Set<CrmSource>().AsNoTracking().AnyAsync((CrmSource s) => s.SourceId == sid && s.Code == "DIRECT", ct);
++			viewsQ = from p in viewsQ
++				join v in db.Set<CrmVisitor>().AsNoTracking() on p.VisitorId equals v.VisitorId
++				where v.SourceId == sid || (direct && v.SourceId == null)
++				select p;
++		}
++		int visits = await (from p in viewsQ
+ 			where p.ViewedUtc >= range.FromUtc && p.ViewedUtc < range.ToUtc
+ 			select new { p.VisitorId, p.VisitNumber }).Distinct().CountAsync(ct);
+-		List<CrmLead> web = (await LeadsCreatedAsync(range.FromUtc, range.ToUtc, ct)).Where((CrmLead l) => l.Channel != CrmChannel.Manual || l.VisitorId.HasValue).ToList();
++		List<CrmLead> web = (await LeadsCreatedAsync(request, range.FromUtc, range.ToUtc, ct)).Where((CrmLead l) => l.Channel != CrmChannel.Manual || l.VisitorId.HasValue).ToList();
+ 		int visitStage = (await engine.StatusByCodeAsync("VISIT", ct)).SortOrder;
+ 		Dictionary<int, int> order = await db.Set<CrmStatus>().AsNoTracking().ToDictionaryAsync((CrmStatus s) => s.StatusId, (CrmStatus s) => s.SortOrder, ct);
+ 		int count = web.Count;
+@@ -338,7 +350,7 @@
+ 		EnsureStaff();
+ 		(DateOnly From, DateOnly To, DateTime FromUtc, DateTime ToUtc) range = Range(request);
+ 		CrmSettingsSnapshot s = await engine.SettingsAsync(ct);
+-		List<CrmLead> leads = (await LeadsCreatedAsync(range.FromUtc, range.ToUtc, ct)).Where((CrmLead l) => l.ResponseDueUtc.HasValue).ToList();
++		List<CrmLead> leads = (await LeadsCreatedAsync(request, range.FromUtc, range.ToUtc, ct)).Where((CrmLead l) => l.ResponseDueUtc.HasValue).ToList();
+ 		string[] source = new string[5] { "Under 30 minutes", "30 min – 4 hours", "4 – 24 hours", "Over 24 hours", "Never replied" };
+ 		List<CrmResponseRow> rows = source.Select((string b) =>
+ 		{
+@@ -375,7 +387,7 @@
+ 		EnsureStaff();
+ 		(DateOnly From, DateOnly To, DateTime FromUtc, DateTime ToUtc) range = Range(request);
+ 		await engine.SettingsAsync(ct);
+-		List<CrmLead> leads = await LeadsCreatedAsync(range.FromUtc, range.ToUtc, ct);
++		List<CrmLead> leads = await LeadsCreatedAsync(request, range.FromUtc, range.ToUtc, ct);
+ 		List<long> owners = (from l in leads
+ 			where l.OwnerUserId.HasValue
+ 			select l.OwnerUserId.Value).Distinct().ToList();
+### Regalis.Infrastructure/DependencyInjection.cs
+--- a/Regalis.Infrastructure/DependencyInjection.cs
++++ b/Regalis.Infrastructure/DependencyInjection.cs
+@@ -140,6 +140,7 @@
+ 		services.AddScoped<CrmEngine>();
+ 		services.AddScoped<ICrmService, CrmService>();
+ 		services.AddScoped<ICrmPublicService, CrmPublicService>();
++		services.AddScoped<Regalis.Application.Crm.ReportCharts.ICrmReportChartsService, Regalis.Infrastructure.Services.Crm.ReportCharts.CrmReportChartsService>();
+ 		services.AddScoped<Regalis.Application.Crm.VisitorEmail.ICrmVisitorIdentifyService, Regalis.Infrastructure.Services.Crm.VisitorEmail.CrmVisitorIdentifyService>();
+ 		services.AddScoped<CrmJobs>();
+ 		services.AddHostedService<CrmWorker>();

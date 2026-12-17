@@ -1,7 +1,8 @@
 /*
  * Regalis CRM visit tracker (19 Nov 2026, kit deploy/crm, document sections 6.4 and 18 item 1).
  *
- * Records ANONYMOUS visits: a first-party cookie (rg_vid) holding a random id, plus the path of
+ * Records ANONYMOUS visits (crm-visitor-email kit, 16 Dec 2026: a customer who signs in on this
+ * browser is linked to its visitor id, see identify()): a first-party cookie (rg_vid) holding a random id, plus the path of
  * each page and how long it stayed open. No name, no email, no third party; query strings are
  * never sent (only utm_source / utm_medium / utm_campaign are read from them). In the Regalis
  * app it runs on the public pages only (signed-in members and staff are never tracked).
@@ -78,11 +79,33 @@
     if (secs > 0) post({ visitorKey: readCookie(), pageViewId: current.id, seconds: secs }, keepalive);
     current = null;
   }
+  // crm-visitor-email kit (16 Dec 2026): after a sign-in, tell the server which account this browser's
+  // visitor id belongs to, once per browser session and account. The server records customers only, so
+  // the CRM Website Visitors screen can show their email. Signed-in pages are still not tracked.
+  function identify() {
+    try {
+      var key = readCookie();
+      if (!key || ALL || !signedIn()) return;
+      var st = (JSON.parse(sessionStorage.getItem("regalis-auth") || "{}") || {}).state || {};
+      if (!st.accessToken) return;
+      var who = key + "|" + ((st.user && (st.user.userId || st.user.email)) || "");
+      if (ss("rg-vid-id") === who) return;
+      fetch(API + "/public/visits/identify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + st.accessToken },
+        body: JSON.stringify({ visitorKey: key }),
+        credentials: "omit"
+      }).then(function (r) {
+        if (r.ok) ss("rg-vid-id", who);
+      }).catch(function () {});
+    } catch (e) {}
+  }
   function track() {
     var path = location.pathname;
     if (path === lastPath) return;
     lastPath = path;
     closeCurrent(false);
+    identify();
     if (!ALL && (!PUBLIC.test(path) || signedIn())) return;
     var utm = {};
     try {

@@ -10,8 +10,7 @@ booking and a Virtual Office term.
 1366: the four tiles are buttons; clicking Desk opens the panel below the tiles, highlights the tile and puts
 view=desk in the address; the header summary, every row's status chip (green Available / Partly available, red
 Booked), free-time text, timeline (green free, red booked) and booking link agree with the API; the date can change
-and the view stays (the panel reloads); a reload keeps it; From / To narrows the status and goes in the address;
-"Whole day" clears it; Meeting Room shows the changeover legend; Virtual Office lists the terms with the "no fixed
+and the view stays (the panel reloads); a reload keeps it; there is no From / To filter (an old link's from/to is dropped); Meeting Room shows the changeover legend; Virtual Office lists the terms with the "no fixed
 slots" note; clicking the open tile closes the panel. The panel ignores the top-bar location (all active
 locations). 390 px: no page-wide horizontal scroll, rows inside the viewport. Dark theme: row text contrast >= 4.5.
 No uncaught script errors. Env: PYLIB (websocket-client), SHOTS_DIR (optional)."""
@@ -197,17 +196,14 @@ try:
     check("1366: passes without a desk are mentioned when there are any", (diff_api == 0) == (not js("!!document.querySelector('[data-testid=dbr-passes-note]')")), diff_api)
     shot("dbr-av-1366-desk")
 
-    # From / To
-    setv("[data-testid=dbr-from]", "12:00"); setv("[data-testid=dbr-to]", "14:00"); click("[data-testid=dbr-apply]")
-    ok = wait_for(f"(() => {{ const r=document.querySelector('[data-code=\"{code_hd1}\"]'); return location.search.includes('from=12%3A00') && location.search.includes('to=14%3A00') && r && r.dataset.status==='available' }})()", 15)
-    check("1366: From 12:00 To 14:00 -> address has from/to, hot desk 1 now Available, free 12:00-14:00",
-          ok and js(f"document.querySelector('[data-code=\"{code_hd1}\"] [data-testid=dbr-free]').textContent") == "Free 12:00-14:00", (js("location.search"), rows()[:3]))
-    check("1366: hot desk 2 (blocked 13-15) is Partly available in that window", js(f"document.querySelector('[data-code=\"{code_hd2}\"]').dataset.status") == "partly")
-    check("1366: the hours outside the window are shaded", js(f"document.querySelectorAll('[data-code=\"{code_hd1}\"] .dbr-tl .o').length") == 2)
-    setv("[data-testid=dbr-from]", "15:00"); setv("[data-testid=dbr-to]", "11:00")
-    check("1366: From after To -> message and Apply disabled", js("document.querySelector('[data-testid=dbr-apply]').disabled") and "From must be before To" in js("document.querySelector('[data-testid=dbr-panel]').textContent"))
-    click("[data-testid=dbr-whole-day]")
-    check("1366: 'Whole day' clears from/to", wait_for(f"!location.search.includes('from=') && document.querySelector('[data-code=\"{code_hd1}\"]')?.dataset.status==='partly'", 15), js("location.search"))
+    # No From / To filter (removed at the user's request, 17 Dec): the panel always judges the whole opening-hours day.
+    check("1366: the panel has no From / To time controls or Apply button",
+          js("!document.querySelector('[data-testid=dbr-panel] input[type=time], [data-testid=dbr-from], [data-testid=dbr-to], [data-testid=dbr-apply], [data-testid=dbr-whole-day]')")
+          and not any(w in js("document.querySelector('[data-testid=dbr-panel] .dbr-av__head').textContent") for w in ("From", "Apply")))
+    go(f"/admin/reports/daily-bookings?date={A}&view=desk&from=12:00&to=14:00", 5)
+    check("1366: an old link with from/to opens the whole-day panel and drops from/to from the address",
+          panel_ready(A, "desk") and wait_for("!location.search.includes('from=') && !location.search.includes('to=')", 10)
+          and js(f"document.querySelector('[data-code=\"{code_hd1}\"]').dataset.status") == "partly", (js("location.search"), rows()[:3]))
 
     # date change keeps the view; reload keeps it
     d1 = av(A1, "desk")

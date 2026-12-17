@@ -8,7 +8,7 @@
  * The total is the sum of the tiles shown (an "Other" tile appears only when a booking has a workspace type
  * that is none of the four). Follows the location picked in the admin top bar, like the dashboard.
  *
- * Clicking a tile (?view=desk|cabin|meetingRoom|virtualOffice, optional &from=HH:mm&to=HH:mm) opens the
+ * Clicking a tile (?view=desk|cabin|meetingRoom|virtualOffice) opens the
  * availability details below the tiles, from GET /api/reports/daily-bookings/availability: every workspace of the
  * category with its free and booked hours (the /book rules), or for Virtual Office the terms active on the day.
  *
@@ -62,7 +62,6 @@ button.dbr-tile:focus-visible{outline:2px solid var(--focus-ring, var(--accent))
 .dbr-av__head{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--space-3);flex-wrap:wrap}
 .dbr-av__title{margin:0;font-size:var(--font-size-lg);font-weight:700;color:var(--text-primary)}
 .dbr-av__sum{margin:4px 0 0;font-size:var(--font-size-sm);color:var(--text-secondary)}
-.dbr-av__win{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:var(--font-size-sm);color:var(--text-secondary)}
 .dbr-av__msg{margin:0;font-size:var(--font-size-xs);color:var(--text-muted);line-height:1.5}
 .dbr-legend{display:flex;gap:var(--space-4);flex-wrap:wrap;font-size:var(--font-size-xs);color:var(--text-secondary)}
 .dbr-legend span{display:inline-flex;align-items:center;gap:6px}
@@ -80,7 +79,6 @@ button.dbr-tile:focus-visible{outline:2px solid var(--focus-ring, var(--accent))
 .dbr-tl .b{background:var(--color-danger)}
 .dbr-tl .b.hold{background:repeating-linear-gradient(135deg,var(--color-danger) 0 6px,color-mix(in srgb,var(--color-danger) 55%,transparent) 6px 12px)}
 .dbr-tl .b.block{background:repeating-linear-gradient(45deg,var(--color-danger) 0 3px,color-mix(in srgb,var(--color-danger) 70%,#000) 3px 6px)}
-.dbr-tl .o{background:color-mix(in srgb,var(--surface-card) 65%,transparent)}
 .dbr-ticks{display:flex;justify-content:space-between;font-size:10px;color:var(--text-muted);font-variant-numeric:tabular-nums}
 .dbr-free{font-size:var(--font-size-xs);color:var(--text-secondary)}
 .dbr-busy{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px;font-size:var(--font-size-xs);color:var(--text-primary)}
@@ -187,15 +185,15 @@ export function statusOf(status) {
 const rangeText = (list) => list.map((r) => `${r.from}-${r.to}`).join(", ");
 
 /** The free-time line under a resource. */
-export function freeText(r, windowed) {
-  if (r.status === "available") return windowed ? `Free ${rangeText(r.freeRanges)}` : "Free all day";
+export function freeText(r) {
+  if (r.status === "available") return "Free all day";
   if (r.status === "partly") return `Free ${rangeText(r.freeRanges)}`;
-  if (r.status === "booked") return windowed ? "No free time in the chosen hours" : "No free time in opening hours";
+  if (r.status === "booked") return "No free time in opening hours";
   return r.note || "";
 }
 
-/** Timeline pieces as % of the opening hours: free (green), busy (red) and, with a From/To window, the hours outside it. */
-export function timelineOf(r, from, to) {
+/** Timeline pieces as % of the opening hours: free (green) and busy (red). */
+export function timelineOf(r) {
   const o = mins(r.opens), c = mins(r.closes);
   if (o == null || c == null || c <= o) return [];
   const pct = (a, b) => {
@@ -208,9 +206,6 @@ export function timelineOf(r, from, to) {
     if (p) out.push({ cls: "f", ...p, title: `Free ${f.from}-${f.to}` }); }
   for (const b of r.busy || []) { const s = mins(b.from), p = pct(s, end(s, mins(b.to)));
     if (p) out.push({ cls: "b " + b.kind, ...p, title: `${b.from}-${b.to} ${b.who}` }); }
-  const wf = mins(from), wt = mins(to);
-  if (wf != null && wf > o) out.push({ cls: "o", ...pct(o, wf), title: "Outside the chosen hours" });
-  if (wt != null && wt < c && wt > 0) out.push({ cls: "o", ...pct(wt, c), title: "Outside the chosen hours" });
   return out.filter((x) => x.width > 0);
 }
 
@@ -236,9 +231,8 @@ function Chip({ status }) {
   return h("span", { className: `badge badge--${s.tone}`, "data-testid": "dbr-chip" }, s.label);
 }
 
-function ResourceRow({ r, from, to, multiLoc, sharedNote }) {
-  const windowed = !!(from || to);
-  const pieces = timelineOf(r, from, to);
+function ResourceRow({ r, multiLoc, sharedNote }) {
+  const pieces = timelineOf(r);
   const mid = (() => { const o = mins(r.opens), c = mins(r.closes); if (o == null || c == null) return ""; const m = Math.round((o + c) / 2 / 30) * 30; return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; })();
   return h(
     "div",
@@ -258,11 +252,11 @@ function ResourceRow({ r, from, to, multiLoc, sharedNote }) {
         : h(
             "div",
             null,
-            h("div", { className: "dbr-tl", role: "img", "aria-label": `${r.name}: ${freeText(r, windowed)}`, "data-testid": "dbr-timeline" },
+            h("div", { className: "dbr-tl", role: "img", "aria-label": `${r.name}: ${freeText(r)}`, "data-testid": "dbr-timeline" },
               pieces.map((p, i) => h("span", { key: i, className: p.cls, style: { left: `${p.left}%`, width: `${p.width}%` }, title: p.title }))),
             h("div", { className: "dbr-ticks", "aria-hidden": "true" }, h("span", null, r.opens), h("span", null, mid), h("span", null, r.closes))
           ),
-      h("div", { className: "dbr-free", "data-testid": "dbr-free" }, freeText(r, windowed)),
+      h("div", { className: "dbr-free", "data-testid": "dbr-free" }, freeText(r)),
       r.busy.length
         ? h(
             "ul",
@@ -306,14 +300,11 @@ export function differenceText(category, tileValue, a) {
   return "The tile counts bookings and passes; this list marks each workspace by what stops it being booked now - blocks, payment-pending holds and internal bookings count here, and passes do not hold a particular workspace.";
 }
 
-function AvailabilityPanel({ category, date, tile, from, to, setWindow }) {
+function AvailabilityPanel({ category, date, tile }) {
   const [a, setA] = React.useState(null);
   const [loading, setLoading] = React.useState(true);
   const [failed, setFailed] = React.useState(null);
   const [tick, setTick] = React.useState(0);
-  const [f, setF] = React.useState(from || "");
-  const [t, setT] = React.useState(to || "");
-  React.useEffect(() => { setF(from || ""); setT(to || ""); }, [from, to]);
 
   React.useEffect(() => {
     let live = true;
@@ -321,15 +312,13 @@ function AvailabilityPanel({ category, date, tile, from, to, setWindow }) {
     setFailed(null);
     // Real occupancy: every active location, internal bookings included (the top-bar location and the
     // "Include internal" tick shape the counts only).
-    unwrap(http.get("/reports/daily-bookings/availability", { params: { date, category, from: from || void 0, to: to || void 0 } }))
+    unwrap(http.get("/reports/daily-bookings/availability", { params: { date, category } }))
       .then((d) => live && setA(d))
       .catch((e) => live && setFailed(e?.message || "Could not load the availability."))
       .finally(() => live && setLoading(false));
     return () => { live = false; };
-  }, [category, date, from, to, tick]);
+  }, [category, date, tick]);
 
-  const bad = f && t && mins(f) != null && mins(t) != null && mins(f) >= mins(t);
-  const apply = () => { if (!bad) setWindow(f || null, t || null); };
   const cur = a && a.date === date && a.category === category ? a : null;
   const multiLoc = cur ? new Set(cur.resources.map((r) => r.locationId)).size > 1 : false;
   const sharedNote = cur ? sharedNoteOf(cur.resources) : null;
@@ -348,20 +337,7 @@ function AvailabilityPanel({ category, date, tile, from, to, setWindow }) {
         h("h2", { className: "dbr-av__title" }, title),
         h("p", { className: "dbr-av__sum", "data-testid": "dbr-panel-summary" },
           cur ? (category === "virtualOffice" ? `${plural(cur.terms.length, "Virtual Office term", "Virtual Office terms")} active` + (cur.resources.length ? `; ${summaryText(category, cur.summary)}` : "") : summaryText(category, cur.summary)) : "Loading...")
-      ),
-      category === "virtualOffice" && !(cur && cur.resources.length)
-        ? null
-        : h(
-            "div",
-            { className: "dbr-av__win" },
-            "From",
-            h("input", { type: "time", step: 600, className: "dbr-input", value: f, onChange: (e) => setF(e.target.value), "aria-label": "From time", "data-testid": "dbr-from" }),
-            "To",
-            h("input", { type: "time", step: 600, className: "dbr-input", value: t, onChange: (e) => setT(e.target.value), "aria-label": "To time", "data-testid": "dbr-to" }),
-            h(Button, { variant: "outline", size: "sm", onClick: apply, disabled: !!bad || ((f || null) === (from || null) && (t || null) === (to || null)), "data-testid": "dbr-apply" }, "Apply"),
-            from || to ? h(Button, { variant: "ghost", size: "sm", onClick: () => setWindow(null, null), "data-testid": "dbr-whole-day" }, "Whole day") : null,
-            bad ? h("span", { style: { color: "var(--color-danger)" }, role: "alert" }, "From must be before To.") : null
-          )
+      )
     ),
     failed
       ? h("div", { className: "dbr-error", role: "alert", "data-testid": "dbr-panel-error" }, "Could not load the availability. ", failed,
@@ -383,7 +359,7 @@ function AvailabilityPanel({ category, date, tile, from, to, setWindow }) {
                   h("span", null, h("i", { style: { background: "repeating-linear-gradient(45deg,var(--color-danger) 0 2px,#000 2px 4px)" } }), "Blocked"),
                   category === "meetingRoom" && cur.meetingRoomGapMinutes > 0 ? h("span", null, h("i", { style: { background: "var(--surface-inset)", border: "1px solid var(--border-subtle)" } }), `${cur.meetingRoomGapMinutes}-min changeover`) : null),
                 h("div", { className: "dbr-rows", style: { opacity: loading ? 0.6 : 1 } },
-                  cur.resources.map((r) => h(ResourceRow, { key: r.workspaceId, r, from: cur.from, to: cur.to, multiLoc, sharedNote }))),
+                  cur.resources.map((r) => h(ResourceRow, { key: r.workspaceId, r, multiLoc, sharedNote }))),
                 sharedNote ? h("p", { className: "dbr-av__msg", "data-testid": "dbr-shared-note" }, sharedNote) : null
               )
             : category !== "virtualOffice"
@@ -436,16 +412,15 @@ export function DailyBookingReportPage() {
   const [failed, setFailed] = React.useState(null);
   const [tick, setTick] = React.useState(0);
   const [view, setView] = React.useState(() => (VIEWS.includes(readParam("view")) ? readParam("view") : null));
-  const [win, setWin] = React.useState(() => ({ from: mins(readParam("from")) != null ? readParam("from") : null, to: mins(readParam("to")) != null ? readParam("to") : null }));
 
   React.useEffect(() => setTyped(date), [date]);
 
-  // The chosen day, the open category and the From / To hours stay in the address, so a refresh or a
-  // shared link shows the same thing.
+  // The chosen day and the open category stay in the address, so a refresh or a shared link shows the same thing.
+  // (from / to of an older link are dropped: the panel always shows the whole opening-hours day.)
   React.useEffect(() => {
     try {
       const u = new URL(window.location.href);
-      const want = { date, view, from: view ? win.from : null, to: view ? win.to : null };
+      const want = { date, view, from: null, to: null };
       let changed = false;
       for (const [k, v] of Object.entries(want)) {
         if ((u.searchParams.get(k) || null) !== (v || null)) {
@@ -457,7 +432,7 @@ export function DailyBookingReportPage() {
     } catch {
       /* ignore */
     }
-  }, [date, view, win]);
+  }, [date, view]);
 
   React.useEffect(() => {
     let live = true;
@@ -563,8 +538,7 @@ export function DailyBookingReportPage() {
     ),
     view
       ? h("div", { id: "dbr-panel" }, h(AvailabilityPanel, {
-          category: view, date, tile: tilesOf(d || { desk: 0, cabin: 0, meetingRoom: 0, virtualOffice: 0, other: 0 }).find((t) => t.key === view),
-          from: win.from, to: win.to, setWindow: (from, to) => setWin({ from, to })
+          category: view, date, tile: tilesOf(d || { desk: 0, cabin: 0, meetingRoom: 0, virtualOffice: 0, other: 0 }).find((t) => t.key === view)
         }))
       : null,
     h(

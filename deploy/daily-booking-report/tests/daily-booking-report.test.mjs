@@ -74,10 +74,9 @@ test("statusOf: green when there is free time, red when none", () => {
 
 test("freeText lists the free ranges", () => {
   const r = { status: "partly", freeRanges: [{ from: "08:00", to: "10:00" }, { from: "14:00", to: "21:00" }], busy: [] };
-  assert.equal(m.freeText(r, false), "Free 08:00-10:00, 14:00-21:00");
-  assert.equal(m.freeText({ status: "available", freeRanges: [{ from: "08:00", to: "21:00" }] }, false), "Free all day");
-  assert.equal(m.freeText({ status: "available", freeRanges: [{ from: "10:00", to: "12:00" }] }, true), "Free 10:00-12:00");
-  assert.equal(m.freeText({ status: "booked", freeRanges: [] }, false), "No free time in opening hours");
+  assert.equal(m.freeText(r), "Free 08:00-10:00, 14:00-21:00");
+  assert.equal(m.freeText({ status: "available", freeRanges: [{ from: "08:00", to: "21:00" }] }), "Free all day");
+  assert.equal(m.freeText({ status: "booked", freeRanges: [] }), "No free time in opening hours");
 });
 
 test("timelineOf places free and busy parts on the opening hours", () => {
@@ -89,9 +88,7 @@ test("timelineOf places free and busy parts on the opening hours", () => {
   assert.ok(Math.abs(busy.left - (120 * 100) / 720) < 1e-9 && Math.abs(busy.width - (60 * 100) / 720) < 1e-9);
   const f0 = p.find((x) => x.cls === "f");
   assert.equal(f0.left, 0);
-  // a From / To window shades the hours outside it
-  const q = m.timelineOf(r, "10:00", "14:00");
-  assert.equal(q.filter((x) => x.cls === "o").length, 2);
+  assert.equal(p.filter((x) => x.cls === "o").length, 0, "no shaded window: the panel is always the whole day");
 });
 
 test("spanDays shows the term of a booking longer than the day", () => {

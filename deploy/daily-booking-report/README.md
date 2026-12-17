@@ -5,7 +5,7 @@ DHK/schedule, not pushed.
 
 - Dev database: the menu migration is applied (backup first:
   `RegalisWorkSpace_Dev_20261217_before_daily_booking_report.bak`, in the SQL Server backup folder of `SQLEXPRESS2025`).
-- Repo `frontend/` (what :8080 serves): `apply.mjs` has been run (sw revision `daily-booking-report-3`).
+- Repo `frontend/` (what :8080 serves): `apply.mjs` has been run (sw revision `daily-booking-report-4`).
 - API :81 (`D:\Regalis\local-dev\api`): the four Regalis DLLs are swapped; the previous ones are in
   `D:\Regalis\local-dev\api\replaced-dlls\20261217-before-daily-booking-report`. Restarted with the same settings as
   `local-dev\start-local.cmd` + `local.env.cmd` (including `mail-settings.cmd`).
@@ -106,10 +106,12 @@ to how booking works.
 - **One row per workspace**, over the location's opening hours (`MST_Location` WorkingHoursStart / End,
   WorkingDays). Status chip: green **Available** (free all day), green **Partly available** (lists the free ranges),
   red **Booked** (no free time), red **Not available** (the workspace is not bookable or its status is not Available),
-  grey **Closed** (the location does not open that day, or the chosen hours are outside opening hours). A bar shows
+  grey **Closed** (the location does not open that day). A bar shows
   the day: green free, red booked (striped for payment pending and for blocks).
-- **From / To** (optional, whole day by default): the status and free ranges are judged on that window only; the
-  hours outside it are shaded. The busy list still shows the whole day.
+- **No time filter.** The panel always judges the whole opening-hours day. A From / To filter was built first and
+  removed the same day at the user's request ("remove that marked"); an old link with `&from=` / `&to=` opens the
+  whole-day panel and drops them from the address. The endpoint still accepts `from` / `to` (see API) but the page
+  does not send them.
 - **Monthly desks and cabins** are booked for the whole day on every day their term covers; the row shows the term
   dates.
 - **Virtual Office:** Dev has **no Virtual Office workspaces** (type VIRTUAL_WORKSPACE has none; VO is sold as
@@ -124,8 +126,7 @@ to how booking works.
   occupancy at every active location (Dev has one, RR Nagar). The location name appears on each row only when there
   is more than one location.
 - **Placement:** the panel opens below the tiles and the clicked tile is highlighted. Clicking it again closes the
-  panel. The open category and the window are kept in the address (`&view=desk&from=12:00&to=14:00`), so they survive
-  a date change and a reload.
+  panel. The open category is kept in the address (`&view=desk`), so it survives a date change and a reload.
 - The note that hot desks are never sold by the month (see below) is shown once under the desk list.
 
 ### Why /book showed 8 of 9 desks as Booked (17 Dec 2026, 1 month)
@@ -150,7 +151,7 @@ Booked list equals the hot desks plus the desks that have booked time on some da
 — `[HasPermission("REPORT.VIEW")]`, read-only, staff only (customers 403). `date` defaults to today (IST); `category`
 is required (any letter case); `from` / `to` are optional 24-hour times (`24:00` allowed for To). 400
 `VALIDATION_ERROR` on `date`, `category`, `from` or `to` (From must be before To). `locationId` narrows to one
-location; the page does not send it.
+location; the page sends neither `locationId` nor `from` / `to`.
 
 ```json
 { "date": "2026-12-16", "category": "meetingRoom", "locationId": null, "from": null, "to": null,
@@ -178,7 +179,7 @@ For Virtual Office, `terms` lists `customerPassId, passNumber, customerName, pla
   `IDailyBookingAvailabilityService`). Also uses `MeetingRoomRules` (meeting-room-slots kit) and the existing
   `MonthlyTerm` class (already in the deployed build, decompiled); both are in the Dev API.
 - Frontend: `DailyBookingReport-DB1.js` (tiles are buttons, the panel); `apply.mjs` revision
-  `daily-booking-report-3`.
+  `daily-booking-report-3`, then `-4` when the From / To filter was removed.
 
 ## Database
 
@@ -223,7 +224,7 @@ cached.
   (`ExpiringBookingRules.VirtualOfficePlanPrefix`). Both are in the Dev API.
 - Frontend: `frontend/apply.mjs`. It is idempotent, keeps CRLF line endings, stops on a missing anchor, and has
   already been run on the repo `frontend/`. It copies `DailyBookingReport-DB1.js` and adds the lazy import and the
-  route inside the REPORT.VIEW group of `index-DI5X4c9f.js`. In `sw.js` it sets revision `daily-booking-report-3` for
+  route inside the REPORT.VIEW group of `index-DI5X4c9f.js`. In `sw.js` it sets revision `daily-booking-report-4` for
   the new chunk, the index chunk and `index.html`. No existing screen is changed.
 - Database: the two migration scripts above.
 - Tests: `tests/e2e_daily_booking_report.py`, `tests/ui_daily_booking_report.py`,
@@ -321,9 +322,9 @@ node --test deploy\daily-booking-report\tests\daily-booking-report.test.mjs
 | Suite | Result |
 |---|---|
 | `e2e_daily_booking_availability.py` | 58/58 |
-| `ui_daily_booking_availability.py` | 43/43 |
+| `ui_daily_booking_availability.py` | 43/43; after the From / To filter was removed: 40/40 on :81/:8080 |
 | `e2e_daily_booking_report.py` (re-run) | 45/45 |
-| `ui_daily_booking_report.py` (re-run) | 34/34 |
+| `ui_daily_booking_report.py` (re-run) | 34/34; again 34/34 on :81/:8080 after the removal |
 | `daily-booking-report.test.mjs` | 13/13 |
 | `frontend/tests/*.test.mjs` | 24/24 |
 
@@ -331,7 +332,7 @@ The e2e seeds its own rows on a far-future day (and a 2020 day for finished book
 booking, a block, a live and a stale hold, bookings by a staff and a deleted account, cancelled / expired /
 soft-deleted bookings, bookings ending at IST midnight and running past closing, meeting-room bookings with the
 changeover, a cabin, Virtual Office terms and a day pass. It checks every status, free range and busy entry, the
-From / To window, a Sunday, validation and access. It also checks that for every workspace and every whole hour the
+From / To window of the endpoint, a Sunday, validation and access. It also checks that for every workspace and every whole hour the
 panel is free exactly when `/book`'s hourly availability offers the hour (on the test day and on 18 and 22 Dec 2026),
 and the monthly picker case above. It confirms the tile counts are unchanged. All rows are deleted at the end.
 

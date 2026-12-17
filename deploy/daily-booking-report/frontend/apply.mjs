@@ -14,7 +14,7 @@ import { fileURLToPath } from "url";
 
 const front = process.argv[2];
 if (!front) throw new Error("usage: node apply.mjs <frontend dir>");
-const REV = "daily-booking-report-2";
+const REV = "daily-booking-report-3";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const A = (f) => path.join(front, "assets", f);
 const NEW_FILES = ["DailyBookingReport-DB1.js"];

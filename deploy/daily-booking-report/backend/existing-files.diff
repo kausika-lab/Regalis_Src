@@ -1,10 +1,11 @@
 --- a/Regalis.Infrastructure/Regalis.Infrastructure/DependencyInjection.cs
 +++ b/Regalis.Infrastructure/Regalis.Infrastructure/DependencyInjection.cs
-@@ -183,6 +183,7 @@
+@@ -183,6 +183,8 @@
  		services.AddHostedService<ReportWorker>();
  		services.AddScoped<IDashboardService, DashboardService>();
  		services.AddScoped<IExpiringBookingsService, ExpiringBookingsService>();
 +		services.AddScoped<IDailyBookingReportService, DailyBookingReportService>(); // daily-booking-report kit
++		services.AddScoped<IDailyBookingAvailabilityService, DailyBookingAvailabilityService>(); // daily-booking-report kit (availability details)
  		services.AddScoped<IAuditService, AuditService>();
  		services.AddScoped<IProfileService, ProfileService>();
  		services.AddScoped<IProfileEmailService, ProfileEmailService>();

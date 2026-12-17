@@ -55,6 +55,25 @@ public static class DailyBookingReportRules
 		return (IstClock.ToUtc(istDay.ToDateTime(TimeOnly.MinValue)), IstClock.ToUtc(istDay.AddDays(1).ToDateTime(TimeOnly.MinValue)));
 	}
 
+	/// <summary>The report's date parameter: yyyy-MM-dd between <see cref="MinDate" /> and <see cref="MaxDate" />;
+	/// <paramref name="todayIst" /> when empty. Anything else is a 400 on the "date" field.</summary>
+	public static DateOnly ParseDay(string? date, DateOnly todayIst)
+	{
+		if (string.IsNullOrWhiteSpace(date))
+		{
+			return todayIst;
+		}
+		if (!DateOnly.TryParseExact(date.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly day))
+		{
+			throw new AppValidationException(new List<ApiError> { new ApiError("VALIDATION_ERROR", "Date must be a day in the form yyyy-MM-dd.", "date") });
+		}
+		if (day < MinDate || day > MaxDate)
+		{
+			throw new AppValidationException(new List<ApiError> { new ApiError("VALIDATION_ERROR", "Date must be between 2000-01-01 and 2100-12-31.", "date") });
+		}
+		return day;
+	}
+
 	public static string CategoryOfType(string? typeCode)
 	{
 		return (typeCode ?? string.Empty).Trim().ToUpperInvariant() switch
@@ -91,18 +110,7 @@ public class DailyBookingReportService(RegalisDbContext db, ICurrentUser current
 		}
 		DateTime nowUtc = clock.UtcNow;
 		DateOnly todayIst = IstClock.IstDateOf(nowUtc);
-		DateOnly day = todayIst;
-		if (!string.IsNullOrWhiteSpace(date))
-		{
-			if (!DateOnly.TryParseExact(date.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day))
-			{
-				throw new AppValidationException(new List<ApiError> { new ApiError("VALIDATION_ERROR", "Date must be a day in the form yyyy-MM-dd.", "date") });
-			}
-			if (day < DailyBookingReportRules.MinDate || day > DailyBookingReportRules.MaxDate)
-			{
-				throw new AppValidationException(new List<ApiError> { new ApiError("VALIDATION_ERROR", "Date must be between 2000-01-01 and 2100-12-31.", "date") });
-			}
-		}
+		DateOnly day = DailyBookingReportRules.ParseDay(date, todayIst);
 		(DateTime dayStartUtc, DateTime dayEndUtc) = DailyBookingReportRules.DayBoundsUtc(day);
 
 		// Bookings active on the day, counted per workspace type in SQL.

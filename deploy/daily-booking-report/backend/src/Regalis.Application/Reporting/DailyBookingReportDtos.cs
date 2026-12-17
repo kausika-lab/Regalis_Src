@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -44,4 +45,68 @@ public interface IDailyBookingReportService
 	/// (whose customer is a staff account) are left out unless <paramref name="includeInternal" />, as in the
 	/// Reports' Booking Report.</summary>
 	Task<DailyBookingReportDto> GetAsync(string? date, int? locationId, bool includeInternal, CancellationToken ct = default(CancellationToken));
+}
+
+/// <summary>daily-booking-report kit, availability details (17 Dec 2026): a free or busy span in IST, "HH:mm".</summary>
+public record DailyAvailabilityRangeDto(string From, string To);
+
+/// <summary>One thing that stops a customer booking the resource: a booking (Confirmed / CheckedIn), a live pending
+/// hold (Payment pending) or a calendar block. <paramref name="From" />/<paramref name="To" /> are clipped to the
+/// location's opening hours on the day; <paramref name="StartUtc" />/<paramref name="EndUtc" /> are the full span.
+/// <paramref name="Kind" /> is "booking", "hold" or "block". <paramref name="Who" /> is the customer name,
+/// "Payment pending" or "Blocked".</summary>
+public record DailyAvailabilityBusyDto(
+	string Kind,
+	string From,
+	string To,
+	DateTime StartUtc,
+	DateTime EndUtc,
+	bool WholeDay,
+	long? BookingId,
+	string? BookingNumber,
+	string Who,
+	string? CustomerName,
+	string? Note);
+
+/// <summary>One resource (workspace) on the day. <paramref name="Status" />: "available" (free for the whole window),
+/// "partly" (some free time left; see <paramref name="FreeRanges" />), "booked" (no free time in the window),
+/// "notBookable" (out of service / not bookable), "closed" (the location is closed that day).</summary>
+public record DailyAvailabilityResourceDto(
+	int WorkspaceId,
+	string Code,
+	string Name,
+	int LocationId,
+	string LocationName,
+	string Opens,
+	string Closes,
+	string Status,
+	IReadOnlyList<DailyAvailabilityRangeDto> FreeRanges,
+	IReadOnlyList<DailyAvailabilityBusyDto> Busy,
+	string? Note);
+
+/// <summary>A Virtual Office term (MEM-VIRTUAL-* pass) active on the day.</summary>
+public record DailyAvailabilityTermDto(long CustomerPassId, string PassNumber, string CustomerName, string PlanName, DateOnly ValidFrom, DateOnly ValidTo, string Status, string? Note);
+
+public record DailyAvailabilitySummaryDto(int Total, int Available, int Partly, int Booked, int NotAvailable, int Closed);
+
+/// <summary>The availability panel for one category on one IST day. <paramref name="From" />/<paramref name="To" />
+/// is the window the status is judged on (IST "HH:mm"; the opening hours when not given).</summary>
+public record DailyAvailabilityDto(
+	DateOnly Date,
+	string Category,
+	int? LocationId,
+	string? From,
+	string? To,
+	DailyAvailabilitySummaryDto Summary,
+	IReadOnlyList<DailyAvailabilityResourceDto> Resources,
+	IReadOnlyList<DailyAvailabilityTermDto> Terms,
+	int PassesWithoutResource,
+	int MeetingRoomGapMinutes,
+	DateTime CalculatedUtc);
+
+public interface IDailyBookingAvailabilityService
+{
+	/// <summary>Read-only, staff only. <paramref name="category" />: desk, cabin, meetingRoom or virtualOffice.
+	/// <paramref name="from" />/<paramref name="to" />: optional IST times "HH:mm".</summary>
+	Task<DailyAvailabilityDto> GetAsync(string? date, string? category, string? from, string? to, int? locationId, CancellationToken ct = default(CancellationToken));
 }

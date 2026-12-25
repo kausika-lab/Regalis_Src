@@ -789,3 +789,24 @@ html{font-size:87.5%}
 .portal__ws-item>svg{flex:none;opacity:.85}
 .portal__ws-item:hover,.portal__ws-item:focus-visible{background:rgb(255 255 255 / 10%);color:#fff;text-decoration:none}
 .portal__ws-item.active{color:var(--accent-strong);background:rgb(var(--accent-rgb) / 16%)}
+
+/* login-split-1: the auth pages are a two-column split - the Regalis front desk on the
+   left with the Welcome panel, the existing form card on the right. Only the WRAPPER
+   changes; every form keeps its own fields. The dots and rings stay in the DOM but are
+   not drawn over the photograph. Below 1024px the hero is dropped and the pages fall
+   back to exactly the centred layout they had before. */
+.auth--split{display:grid;grid-template-columns:minmax(0,44fr) minmax(0,56fr);align-items:stretch;padding:0}
+.auth--split .auth__dots,.auth--split .auth__ring{display:none}
+.auth__hero{position:relative;display:flex;align-items:center;overflow:hidden;padding:56px 64px;background-image:linear-gradient(180deg,rgb(26 18 6 / 52%),rgb(26 18 6 / 74%)),url("/samples/regalis-lobby.jpg");background-size:cover;background-position:center}
+.auth__hero-body{position:relative;max-width:460px;color:#fdfbf6}
+.auth__hero-title{margin:0;font-family:var(--auth-font-heading);font-size:clamp(40px,4.4vw,64px);font-weight:700;line-height:1.05;letter-spacing:-.01em}
+.auth__hero-text{margin:18px 0 0;font-size:17px;line-height:1.6;color:#f3e9d6}
+.auth__hero-cta{margin-top:44px}
+.auth__hero-q{margin:0 0 14px;font-size:15px;font-weight:600;color:#f3e9d6}
+.auth__hero-btn{display:inline-flex;align-items:center;justify-content:center;min-width:150px;height:48px;padding:0 28px;border-radius:10px;background:linear-gradient(180deg,var(--auth-gold-hi),var(--auth-gold));box-shadow:0 10px 20px -12px #000000a6;font-family:var(--auth-font-body);font-size:16px;font-weight:700;color:var(--auth-btn-text);text-decoration:none;transition:filter .15s ease}
+.auth__hero-btn:hover{filter:brightness(1.06)}
+.auth__stage{display:flex;flex-direction:column;align-items:stretch;justify-content:center;justify-content:safe center;max-height:100vh;overflow-y:auto;padding:48px 40px;background:var(--auth-surface)}
+.auth--split .auth__panel{width:auto;max-width:440px;margin:0 auto;padding:0;border:none;background:none;box-shadow:none}
+.auth--split .auth__panel--wide{max-width:660px;margin:0 auto}
+@media(max-width:1200px){.auth--split .auth__grid{grid-template-columns:1fr}}
+@media(max-width:1023px){.auth--split{grid-template-columns:1fr}.auth__hero{display:none}.auth--split .auth__stage{max-height:none;padding:40px 20px}.auth--split .auth__panel{max-width:520px}}

@@ -142,8 +142,11 @@ try {
   );
 
 } finally {
-  /* every row this test made, gone */
-  if (passId || hotPassId) {
+  /* Every row this test made, gone - unconditionally. This used to run only when a pass
+     id had been captured, so a run that died after the purchase committed but before the
+     id was read left its booking behind. One such row (REG-000033) blocked every booking
+     on Dev from 17 to 25 Dec. */
+  {
     sql(
       `DELETE FROM TRN_Booking WHERE CustomerId = ${cust.uid};` +
       ` DELETE FROM TRN_WalletTransaction WHERE CustomerId = ${cust.uid};` +

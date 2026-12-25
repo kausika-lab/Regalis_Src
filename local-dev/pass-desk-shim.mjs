@@ -216,7 +216,16 @@ BEGIN
   END
   ELSE
   BEGIN
-    DECLARE @seq int = ISNULL((SELECT MAX(TRY_CAST(RIGHT(BookingNumber, 6) AS int)) FROM TRN_Booking WHERE BookingNumber LIKE 'REG-%'), 0) + 1;
+    /* Allocate from MST_NumberSequence, exactly as the API's generator does. Taking
+       MAX(BookingNumber)+1 here instead - as this shim used to - leaves the counter BEHIND
+       the data, and the next real booking then dies on UX_Booking_Number. That is what
+       REG-000033 did to Dev on 17 Dec, blocking every booking until 25 Dec.
+       The counter is nudged up to the data first, so a database already drifted heals. */
+    DECLARE @maxData int = ISNULL((SELECT MAX(TRY_CAST(RIGHT(BookingNumber, 6) AS int)) FROM TRN_Booking WHERE BookingNumber LIKE 'REG-%'), 0);
+    UPDATE dbo.MST_NumberSequence
+    SET    CurrentValue = CASE WHEN CurrentValue < @maxData THEN @maxData ELSE CurrentValue END + 1
+    WHERE  SequenceKey = N'Booking';
+    DECLARE @seq int = (SELECT CurrentValue FROM dbo.MST_NumberSequence WHERE SequenceKey = N'Booking');
     DECLARE @bn nvarchar(50) = 'REG-' + RIGHT('000000' + CAST(@seq AS varchar(10)), 6);
     INSERT INTO TRN_Booking
       (BookingNumber, CustomerId, LocationId, WorkspaceId, WorkspaceTypeId, BookingDate, StartUtc, EndUtc,

@@ -798,7 +798,7 @@ html{font-size:87.5%}
 .auth--split{display:grid;grid-template-columns:minmax(0,44fr) minmax(0,56fr);align-items:stretch;padding:0}
 .auth--split .auth__dots,.auth--split .auth__ring{display:none}
 .auth__hero{position:relative;display:flex;align-items:center;overflow:hidden;padding:56px 64px;background-image:linear-gradient(180deg,rgb(26 18 6 / 52%),rgb(26 18 6 / 74%)),url("/samples/regalis-lobby.jpg");background-size:cover;background-position:center}
-.auth__hero-body{position:relative;max-width:460px;color:#fdfbf6}
+.auth__hero-body{position:relative;max-width:460px;color:#fdfbf6;margin-top:clamp(48px,11vh,112px)}
 .auth__hero-title{margin:0;font-family:var(--auth-font-heading);font-size:clamp(40px,4.4vw,64px);font-weight:700;line-height:1.05;letter-spacing:-.01em}
 .auth__hero-text{margin:18px 0 0;font-size:17px;line-height:1.6;color:#f3e9d6}
 .auth__hero-cta{margin-top:44px}

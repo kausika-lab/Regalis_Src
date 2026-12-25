@@ -206,3 +206,24 @@ page (`PassesPage-CxAkHUg-.js`, sw.js revision `pass-card-trim-1`).
 - **Backups**: `C:\inetpub\wwwroot\Regalis_Prod_backup_20261217_1224_dec17_kits` and
   `RegalisWorkSpace_PROD_20261217_1224_dec17_kits.bak`. To roll back: restore both (simplest), or restore the folder
   and run the seven `_Rollback.sql` scripts newest first.
+
+## 25 Dec 2026: Support & Contact at /help (frontend only)
+
+- **Kit** `deploy/support-qr`: public page https://myregalis.com/help (member signs in there and raises / reads tickets).
+  Files: new `assets/SupportDeskPage-SQ1.js`, repo `index-DI5X4c9f.js`, and repo `sw.js` with the Passes page entry kept
+  at `pass-card-trim-1` (pass-desk is still not on production). No API, database or menu change.
+- **Booking-number check** (`db/data-fixes/20261225_booking_number_sequence_CHECK_readonly.sql`): production "ok"
+  (counter 39 = highest REG- number), so the resync script was **not** run. Invoice, pass and payment counters also match.
+  Do not run that kit's `_Rollback.sql` on production: it holds Dev's values.
+- **Checks**: `/help`, the new chunk and `/api/settings/public` answer 200 over https. Not signed-in tested.
+- **Backup**: `C:\inetpub\wwwroot\Regalis_Prod_backup_20261225_1255_support_qr_frontend` (`sw.js`, `index-DI5X4c9f.js`).
+  To roll back: copy both back and delete `assets\SupportDeskPage-SQ1.js`.
+
+## 25 Dec 2026 (afternoon): pass-desk (a day pass holds a real desk) + sign-in/sign-up redesign
+- **API**: `C:\RegalisBuild` branch `release-20261225` (commit `8c242cd`) = `release-20261217` + kit `deploy/pass-desk`, applied by hand and built here for the first time (`publish_20261225`); `Regalis.*` dll/exe/xml only. Fixes over the kit as shipped: real types (DateOnly pass dates, `BookingPaymentStatus`, `INumberSequenceService`), conflict check through `BookingEngineLocks`, the holding booking is never `IsPayLater` (PayLaterSweeper would have cancelled it 30 min after start), status history on hold/release, desk released on upgrade and by PayLaterSweeper, My Passes shows the desk. New routes `GET /api/passes/desk-options`, `GET /api/availability/day-capacity`; `POST /api/passes/purchase` takes optional `workspaceId`. **No SQL, no migration.**
+- **Frontend**: `PassesPage-CxAkHUg-.js` (desk picker), `index-DI5X4c9f.js` + `index-BgQ7mK4p.css` (Praveenkumar's sign-in/sign-up two-column split, main `6376b5e`; then at 15:49 main `2060d3e` (`RegisterPage-ClfJATK5.js`, index js/css, sw.js `login-split-6`; backup `Regalis_Prod_backup_20261225_1549_login_split_6`)), `sw.js` from main (Passes page `pass-desk-1`). env.js, web.config and `AdminMaintenancePage-MT4.js` untouched.
+- **Tested** against the real build on a fresh `RegalisWorkSpace_PRODTEST` (prod copy 14:56), shim off: e2e 20/20 (adapted to prod data: 5-day pack, DDK-D-02, 28 Dec), hot desk refused at purchase `WORKSPACE_WALK_IN_ONLY` (HTTP 422), two simultaneous wallet buyers -> loser `WORKSPACE_NOT_AVAILABLE` and not charged, cancel -> booking 5 and desk back on sale, Book Workspace sees the desk busy all pass days, pay-later release and upgrade free the desk. All test rows deleted.
+- **Known, accepted**: pass prices unchanged (decided 25 Dec). On prod the Single Day plan is inactive; packs are 5/10/20 days. HOT-D-01 has a monthly price (7,000) so the picker offers it as holdable. **Online payment race**: the loser gets `WORKSPACE_NOT_AVAILABLE` but the gateway has already taken the money - payment row left Pending, refund by hand. Pre-existing: concurrent `/passes/order` calls can deadlock in `NumberSequenceService`.
+- **Checks**: live chunk contains `/passes/desk-options`, live sw.js reads `pass-desk-1`, `/`, `/login`, `/passes`, `/help`, `/api/settings/public` 200, API Healthy, no errors in the log. Restart signed everyone out once. Not signed-in tested on live.
+- **UAT**: `Regalis_Src` pulled to main `6376b5e`; its earlier local changes are in `git stash` ("UAT local state before pass-desk pull 20261225_1536") and copied to `C:\inetpub\wwwroot\Regalis_Src_backup_20261225_1536_before_pull`. UAT's API (28 Oct build, default SQL instance, `RegalisWorkSpace_UAT`) was **not** updated - its database is months of migrations behind.
+- **Backup / rollback**: `C:\inetpub\wwwroot\Regalis_Prod_backup_20261225_1537_pass_desk` (api + frontend) and `RegalisWorkSpace_PROD_20261225_1537_pass_desk.bak`. Roll back: stop `regalis-prod-api`, robocopy the backup `api` back, start; copy the four frontend files back. Passes bought meanwhile keep their `TRN_Booking` rows (`BookingSource = 3`).

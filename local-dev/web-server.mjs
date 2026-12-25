@@ -13,14 +13,11 @@
  *
  * Usage:  node local-dev/web-server.mjs [webroot]      (default: frontend)
  * Env:    REGALIS_WEB_PORT (8080), REGALIS_API_PORT (81), REGALIS_API_HOST (127.0.0.1)
- *         REGALIS_PASS_DESK_SHIM=1  stand in for the pass/desk endpoints the built API
- *                                   does not have yet - see local-dev/pass-desk-shim.mjs
  */
 import { createServer, request as upstreamRequest } from "node:http";
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
-import * as passDeskShim from "./pass-desk-shim.mjs";
 
 const ROOT = resolve(process.argv[2] ?? "frontend");
 const WEB_PORT = Number(process.env.REGALIS_WEB_PORT ?? 8080);
@@ -164,20 +161,6 @@ async function serveFile(req, res, pathname) {
 const server = createServer((req, res) => {
   const { pathname, search } = new URL(req.url ?? "/", "http://localhost");
 
-  /* Only when REGALIS_PASS_DESK_SHIM=1, and only for the three pass/desk routes.
-     Everything else, including every other /api call, proxies untouched. */
-  if (passDeskShim.claims(req.method ?? "GET", pathname)) {
-    return passDeskShim
-      .handle(req, res, pathname, search, { apiHost: API_HOST, apiPort: API_PORT, log })
-      .catch((err) => {
-        log(req, 500, "shim error: " + err.message);
-        if (!res.headersSent) {
-          res.writeHead(500, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-          res.end(JSON.stringify({ success: false, message: "pass-desk shim: " + err.message, errors: [] }));
-        }
-      });
-  }
-
   if (PROXIED.test(pathname)) return proxy(req, res, pathname + (search ?? ""));
 
   if (!SERVE_SW && pathname === "/sw.js") {
@@ -219,9 +202,5 @@ server.listen(WEB_PORT, () => {
       ? "  service worker  served from frontend/sw.js (REGALIS_SERVE_SW=1)"
       : "  service worker  disabled, caches purged on first load, so edits show on reload",
   );
-  if (passDeskShim.SHIM_ON) {
-    console.log("  pass/desk shim  ON - /api/passes/desk-options answered here, purchase and");
-    console.log("                  cancel hooked to hold and release the desk (dev only)");
-  }
   console.log("  Ctrl+C to stop.\n");
 });

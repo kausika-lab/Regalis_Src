@@ -813,3 +813,5 @@ html{font-size:87.5%}
 .auth--split .auth__panel--wide{max-width:660px;margin:0 auto}
 @media(max-width:1200px){.auth--split .auth__grid{grid-template-columns:1fr}}
 @media(max-width:1023px){.auth--split{grid-template-columns:1fr}.auth__hero{display:none}.auth--split .auth__stage{max-height:none;padding:40px 20px}.auth--split .auth__panel{max-width:520px}}
+/* login-split-5: the OR divider used to supply the gap above Continue with Google. */
+.auth .auth__google{margin-top:20px}

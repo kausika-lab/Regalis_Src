@@ -1,0 +1,10 @@
+### Regalis.Infrastructure/DependencyInjection.cs
+--- a/Regalis.Infrastructure/DependencyInjection.cs
++++ b/Regalis.Infrastructure/DependencyInjection.cs
+@@ -141,6 +141,7 @@
+ 		services.AddScoped<CrmEngine>();
+ 		services.AddScoped<ICrmService, CrmService>();
+ 		services.AddScoped<ICrmPublicService, CrmPublicService>();
++		services.AddScoped<Regalis.Application.Crm.LeadSource.ICrmLeadSourceService, Regalis.Infrastructure.Services.Crm.LeadSource.CrmLeadSourceService>(); // crm-lead-source-edit kit
+ 		services.AddScoped<CrmJobs>();
+ 		services.AddHostedService<CrmWorker>();

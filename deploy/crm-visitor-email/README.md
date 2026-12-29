@@ -37,10 +37,13 @@ display their email ID once they log in or submit their details through an enqui
    If both are known, the signed-in account's email is shown.
 
 Rules:
-- **Customers only.** A staff sign-in (admin, manager, sales…) on a browser is never recorded: the server answers
-  `identified: false` and changes nothing. So an admin testing the site does not turn a visitor into "admin".
+- **Every active account** (changed 22 Dec 2026 at the user's request; it was customers only). A staff sign-in
+  (admin, manager, sales…) is recorded the same way, so a browser used by an admin shows the admin's email. Inactive
+  accounts are ignored (`identified: false`).
 - **Latest sign-in wins.** If a second customer signs in on the same browser, the row shows the second customer.
-- The tracker calls identify once per browser session and account (sessionStorage `rg-vid-id`), only when it has a
+- The tracker calls identify on each route change and again 1.5 s later (a sign-in saves the session just after the
+  route change), and stops once the server says `identified` for that browser session and account (sessionStorage
+  `rg-vid-id2`; the old `rg-vid-id` was set even when nothing was stored), only when it has a
   visitor cookie and a token, and only on the Regalis app itself (not with `data-all` on another site). Signed-in pages
   are **still not tracked** as page views.
 - A lead's email is shown only to staff who can open that lead (the existing `Visible()` rule; a SALES user sees
@@ -58,7 +61,7 @@ pages is now tied to their account. Consider adding a line to the privacy notice
 
 | Call | Change |
 |---|---|
-| `POST /api/public/visits/identify` | **New.** Needs a token (any signed-in user; 401 without). Body `{ visitorKey }`. 200 `{ identified: true/false }`. Only an active customer is stored; unknown / blank key, staff -> `false`, nothing stored. |
+| `POST /api/public/visits/identify` | **New.** Needs a token (any signed-in user; 401 without). Body `{ visitorKey }`. 200 `{ identified: true/false }`. Any active account is stored (staff too since 22 Dec); unknown / blank key, inactive account -> `false`, nothing stored. |
 | `GET /api/crm/visitors`, `GET /api/crm/visitors/{id}` | Each row gains `email` and `emailSource` (`"Signed in"`, `"Enquiry"` or null). Nothing removed. |
 
 ## Database
@@ -115,8 +118,11 @@ python -I deploy\crm-visitor-email\tests\ui_crm_visitor_email.py
 
 - Done: backup `RegalisWorkSpace_Dev_20261216_before_crm-visitor-email.bak` (SQL Server backup folder); migration run
   (twice, second run changed nothing); `node deploy\crm-visitor-email\frontend\apply.mjs frontend`.
-- Not done: copying the four DLLs into `D:\Regalis\local-dev\api` and restarting the :81 API. Until then the :81
-  API ignores the identify call (404) and the list has no email; the screen shows "—" everywhere.
+- 22 Dec 2026 (reported: "email id is not saved"): the four DLLs were never installed, so :81 had no identify
+  endpoint and every row showed "—". Rebuilt from the tree that built :81's DLLs (crm-lead-source-edit build) plus this
+  kit, copied `Regalis.API/Application/Domain/Infrastructure.dll` into `D:\Regalis\local-dev\api` (originals in
+  `local-dev\replaced-dlls\20261222-before-crm-visitor-email`), restarted :81. On :81/:8080: e2e 18/18, UI 14/14
+  (first UI run right after the restart failed 5 checks, then 14/14 on rerun), `deploy/crm/tests/e2e_crm.py` 101/101.
 
 ## Server deploy order (when asked; not done)
 
@@ -132,3 +138,11 @@ python -I deploy\crm-visitor-email\tests\ui_crm_visitor_email.py
 
 API first (previous DLLs), then `20261216120000_CrmVisitorEmail_Rollback.sql`, then the previous `crm-track.js`,
 `CrmPages-CRM1.js` and `sw.js`.
+
+## 22 Dec 2026 change: staff recorded too
+
+Reported: V-4 still showed no email. The only sign-in on that browser since the install was admin@regalis.in, and
+the kit ignored staff. User decision: show staff emails too. Changes: `CrmVisitorIdentifyService` accepts any active
+account; `crm-track.js` retries 1.5 s after a route change and remembers a browser only when `identified` is true;
+`sw.js` revision `crm-visitor-email-3`. Tests updated (staff -> identified and stored; the UI admin uses its own visitor
+cookie). On :81/:8080: e2e 19/19, UI 15/15 (twice), `deploy/crm/tests/e2e_crm.py` 101/101.

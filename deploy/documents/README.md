@@ -159,3 +159,8 @@ admin credentials) and `python -I deploy/documents/tests/ui_documents.py` (also 
 - Retention of "documents Regalis issued" (the document says "the same"; nothing is destroyed for them).
 - The weekly customer reminder runs on Mondays only and was not run end to end (its sentence code is shared with the
   customer page); the admin "uploads waiting" notice was not run end to end either.
+
+## 25 Dec 2026: Customer documents switched off (user request)
+
+- Admin > Documents has no Customer documents tab; `/admin/documents`, `/admin/documents/customer/:id` and `/admin/documents/send` go to Our own documents (Required lists without DOC.OWN). Customer `/documents` pages go to the dashboard; the sidebar badge shows nothing. The old screens stay in `DocumentPages-DC1.js` as `...Off`, unused. sw revision `documents-2`.
+- `db/migrations/20261225120000_DocumentsCustomerOff.sql` (+ `_Rollback.sql`): hides menu `CUST_DOCUMENTS`, sets `remind.customer.on` and `remind.admin.on` to `false`. Nothing deleted; the API endpoints are still there.

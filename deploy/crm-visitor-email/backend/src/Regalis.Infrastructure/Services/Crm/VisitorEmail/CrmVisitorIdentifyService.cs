@@ -10,10 +10,10 @@ using Regalis.Infrastructure.Persistence;
 namespace Regalis.Infrastructure.Services.Crm.VisitorEmail;
 
 /// <summary>
-/// crm-visitor-email kit (16 Dec 2026). Sets TRN_CrmVisitor.UserId for a customer who signs in on a
-/// browser the tracker already knows. Staff accounts are never recorded (an admin signing in on a test
-/// browser is not a website visitor). An unknown key or a non-customer is ignored (Identified = false),
-/// never an error, so the tracker can fire and forget. If another customer signs in on the same browser
+/// crm-visitor-email kit (16 Dec 2026). Sets TRN_CrmVisitor.UserId for an account that signs in on a
+/// browser the tracker already knows. 22 Dec 2026 (user decision): every active account is recorded,
+/// customers and staff alike. An unknown key or an inactive account is ignored (Identified = false),
+/// never an error, so the tracker can fire and forget. If another account signs in on the same browser
 /// later, the row follows the latest one.
 /// </summary>
 public sealed class CrmVisitorIdentifyService(RegalisDbContext db) : ICrmVisitorIdentifyService
@@ -25,9 +25,9 @@ public sealed class CrmVisitorIdentifyService(RegalisDbContext db) : ICrmVisitor
         {
             return new CrmVisitorIdentifyResultDto(false);
         }
-        bool customer = await db.Users.AsNoTracking()
-            .AnyAsync(u => u.UserId == userId && u.UserType == UserType.Customer && u.IsActive, ct);
-        if (!customer)
+        bool active = await db.Users.AsNoTracking()
+            .AnyAsync(u => u.UserId == userId && u.IsActive, ct);
+        if (!active)
         {
             return new CrmVisitorIdentifyResultDto(false);
         }

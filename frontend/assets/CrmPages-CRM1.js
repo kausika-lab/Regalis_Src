@@ -1079,6 +1079,32 @@ function EditDialog({ lead, opt, onClose, onDone }) {
   );
 }
 
+// crm-lead-source-edit kit (21 Dec 2026): change the lead's source, also on closed / converted leads.
+function SourceDialog({ lead, opt, onClose, onDone }) {
+  const r = lead.row;
+  const options = (opt?.sources || [])
+    .filter((s) => s.isActive || s.sourceId === r.sourceId)
+    .map((s) => ({ value: String(s.sourceId), label: s.isActive ? s.name : s.name + " (switched off)" }));
+  const [sourceId, setSourceId] = React.useState(String(r.sourceId));
+  const [detail, setDetail] = React.useState(lead.sourceDetail || "");
+  const [busy, run] = useAction(onDone);
+  const same = sourceId === String(r.sourceId) && detail.trim() === (lead.sourceDetail || "");
+  return el(
+    Dialog,
+    {
+      title: "Change lead source",
+      onClose,
+      busy,
+      okLabel: "Save",
+      okDisabled: !sourceId || same,
+      onOk: () => run(() => unwrap(http.put(`/crm/leads/${r.leadId}/source`, { sourceId: Number(sourceId), sourceDetail: detail.trim() || null })), "Source changed.")
+    },
+    el(Select, { label: "Where did this lead come from?", required: true, placeholder: "Choose a source", value: sourceId, options, onChange: (e) => setSourceId(e.target.value) }),
+    el(Input, { label: "Details (optional)", value: detail, maxLength: 300, placeholder: "e.g. saw the board outside, Google ad", onChange: (e) => setDetail(e.target.value) }),
+    el("p", { className: "crm-note" }, "The change is written to the activity log. The reports by source count this lead under the new source. The website history below is not changed.")
+  );
+}
+
 function ConvertDialog({ lead, onClose, onDone }) {
   const toast = useToast();
   const r = lead.row;
@@ -1274,7 +1300,13 @@ export function CrmLeadPage() {
 
   const journey = el(
     Card,
-    { title: "Where this lead came from" },
+    { title: "Where this lead came from", actions: me.canEdit ? el(Button, { size: "sm", variant: "ghost", onClick: () => setDlg({ k: "source" }) }, "Edit") : null },
+    el(
+      "dl",
+      { className: "crm-dl", style: { marginBottom: 8 } },
+      el("dt", null, "Lead source"),
+      el("dd", { "data-crm": "lead-source" }, r.source, lead.sourceDetail ? el("div", { style: MUTED }, lead.sourceDetail) : null)
+    ),
     lead.journey
       ? el(
           F,
@@ -1415,6 +1447,7 @@ export function CrmLeadPage() {
     dlg?.k === "assign" && el(AssignDialog, { lead, opt, onClose: () => setDlg(null), onDone: done }),
     dlg?.k === "reopen" && el(ReopenDialog, { lead, onClose: () => setDlg(null), onDone: done }),
     dlg?.k === "edit" && el(EditDialog, { lead, opt, onClose: () => setDlg(null), onDone: done }),
+    dlg?.k === "source" && el(SourceDialog, { lead, opt, onClose: () => setDlg(null), onDone: done }),
     dlg?.k === "link" && el(LinkQuotationDialog, { lead, onClose: () => setDlg(null), onDone: done }),
     dlg?.k === "convert" && el(ConvertDialog, { lead, onClose: () => { setDlg(null); load(); }, onDone: () => load() }),
     dlg?.k === "delete" && el(DeleteDialog, { lead, onClose: () => setDlg(null), onDone: () => navigate("/admin/crm/leads") })
@@ -1459,7 +1492,6 @@ function ConsentCard({ lead, me, full, onDelete }) {
           el("dt", null, "Deletion"), el("dd", null, c.retentionText)
         )
       : el("p", { style: MUTED }, "No consent record."),
-    me.canDelete && el("div", { style: { marginTop: 10 } }, el(Button, { size: "sm", variant: "danger-outline", onClick: onDelete }, "Delete this lead on request")),
     full && el("p", { className: "crm-note" }, "This screen is the answer when a person asks what we hold about them. Export it from the Leads list if they want a copy.")
   );
 }

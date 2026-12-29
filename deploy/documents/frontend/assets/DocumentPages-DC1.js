@@ -387,6 +387,9 @@ function LoadError({ error, reload }) {
 /* ---------------------------------------------------------------------------------------- */
 
 export function DocNavBadge() {
+  return null;
+}
+function DocNavBadgeOff() {
   const [n, setN] = React.useState(0);
   React.useEffect(() => {
     let live = true;
@@ -570,6 +573,9 @@ function DeclareModal({ line, onClose, onSaved }) {
 }
 
 export function PortalDocumentsPage() {
+  return el(GoTo, { to: "/" });
+}
+function PortalDocumentsPageOff() {
   useCss();
   const toast = useToast();
   const { data, error, loading, reload } = useLoad(() => unwrap(http.get("/portal/documents")), []);
@@ -736,6 +742,9 @@ function VersionsList({ versions, linkFor, toast, emptyText }) {
 }
 
 export function PortalDocumentPage() {
+  return el(GoTo, { to: "/" });
+}
+function PortalDocumentPageOff() {
   useCss();
   const toast = useToast();
   const navigate = useNavigate();
@@ -794,7 +803,8 @@ function DocTabs({ on }) {
   const navigate = useNavigate();
   const own = usePermission("DOC.OWN");
   const settings = usePermission("DOC.SETTINGS");
-  const tabs = [["customers", "Customer documents", "/admin/documents"]];
+  // 25 Dec 2026: the Customer documents tab is removed (user request); Documents opens on Our own documents.
+  const tabs = [];
   if (own) tabs.push(["own", "Our own documents", "/admin/documents/own"]);
   if (settings) tabs.push(["lists", "Required lists", "/admin/documents/lists"], ["settings", "Settings", "/admin/documents/settings"]);
   return el(
@@ -808,7 +818,22 @@ function DocTabs({ on }) {
 /* admin: Screen 3, the customer list                                                         */
 /* ---------------------------------------------------------------------------------------- */
 
+/* 25 Dec 2026: Customer documents is switched off (user request). /admin/documents and the old customer
+   screens go to Our own documents, or to Required lists for someone without DOC.OWN; the customer's own
+   Documents pages go to their dashboard. The old screens are kept below as ...Off, unused. */
+function GoTo({ to }) {
+  const navigate = useNavigate();
+  React.useEffect(() => navigate(to, { replace: true }), [to]);
+  return null;
+}
+function DocHome() {
+  const own = usePermission("DOC.OWN");
+  return el(GoTo, { to: own ? "/admin/documents/own" : "/admin/documents/lists" });
+}
 export function AdminDocumentsPage() {
+  return el(DocHome);
+}
+function AdminDocumentsPageOff() {
   useCss();
   const navigate = useNavigate();
   const canSend = usePermission("DOC.SEND");
@@ -892,6 +917,9 @@ export function AdminDocumentsPage() {
 /* ---------------------------------------------------------------------------------------- */
 
 export function AdminDocCustomerPage() {
+  return el(DocHome);
+}
+function AdminDocCustomerPageOff() {
   useCss();
   const toast = useToast();
   const navigate = useNavigate();
@@ -1130,6 +1158,9 @@ function LineDetailModal({ customerId, line, onClose }) {
 /* ---------------------------------------------------------------------------------------- */
 
 export function AdminDocSendPage() {
+  return el(DocHome);
+}
+function AdminDocSendPageOff() {
   useCss();
   const toast = useToast();
   const navigate = useNavigate();

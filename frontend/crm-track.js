@@ -80,8 +80,9 @@
     current = null;
   }
   // crm-visitor-email kit (16 Dec 2026): after a sign-in, tell the server which account this browser's
-  // visitor id belongs to, once per browser session and account. The server records customers only, so
-  // the CRM Website Visitors screen can show their email. Signed-in pages are still not tracked.
+  // visitor id belongs to, once per browser session and account. The server records every active account
+  // (customers and staff, 22 Dec 2026), so the CRM Website Visitors screen can show their email.
+  // Signed-in pages are still not tracked.
   function identify() {
     try {
       var key = readCookie();
@@ -89,14 +90,16 @@
       var st = (JSON.parse(sessionStorage.getItem("regalis-auth") || "{}") || {}).state || {};
       if (!st.accessToken) return;
       var who = key + "|" + ((st.user && (st.user.userId || st.user.email)) || "");
-      if (ss("rg-vid-id") === who) return;
+      if (ss("rg-vid-id2") === who) return;
       fetch(API + "/public/visits/identify", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + st.accessToken },
         body: JSON.stringify({ visitorKey: key }),
         credentials: "omit"
       }).then(function (r) {
-        if (r.ok) ss("rg-vid-id", who);
+        return r.ok ? r.json() : null;
+      }).then(function (d) {
+        if (d && d.data && d.data.identified) ss("rg-vid-id2", who);
       }).catch(function () {});
     } catch (e) {}
   }
@@ -106,6 +109,7 @@
     lastPath = path;
     closeCurrent(false);
     identify();
+    setTimeout(identify, 1500);
     if (!ALL && (!PUBLIC.test(path) || signedIn())) return;
     var utm = {};
     try {

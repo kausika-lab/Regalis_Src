@@ -4,7 +4,7 @@ API = REGALIS_API_BASE (default http://127.0.0.1:81). Sign-ins: qa_accounts.py (
 temporary CUSTOMER accounts, soft-deleted at the end). Test visitors and the test lead are deleted at the end.
 
   1 identify        no token 401; customer token links the visitor (UserId, IdentifiedUtc); same call again is a no-op;
-                    staff token, unknown key, blank key -> identified false, nothing stored
+                    staff token -> identified, stored (22 Dec rule); unknown key, blank key -> identified false
   2 list / detail   admin sees the customer's email ("Signed in") on the row and in the pop-up; anonymous rows have none
   3 enquiry         a visitor who sends the enquiry form with an email shows that email ("Enquiry")
   4 latest wins     a second customer signing in on the same browser replaces the first
@@ -75,7 +75,8 @@ try:
     check("1e same call again -> still identified", s == 200 and b["data"]["identified"] is True, (s, b))
     k_staff = visit()
     s, b = api("POST", "/public/visits/identify", {"visitorKey": k_staff}, token=TOK)
-    check("1f staff (admin) token -> identified false, nothing stored", s == 200 and b["data"]["identified"] is False and stored(k_staff) == ["~", "~"], (s, b, stored(k_staff)))
+    check("1f staff (admin) token -> identified, admin stored on the visitor", s == 200 and b["data"]["identified"] is True and stored(k_staff) == [str(ADMIN_ID), "set"], (s, b, stored(k_staff)))
+    k_anon = visit()
     s, b = api("POST", "/public/visits/identify", {"visitorKey": "no-such-key-" + RUN}, token=C1)
     check("1g unknown key -> identified false", s == 200 and b["data"]["identified"] is False, (s, b))
     s, b = api("POST", "/public/visits/identify", {"visitorKey": ""}, token=C1)
@@ -85,7 +86,9 @@ try:
     r = row_for(TOK, int(vid(k1)))
     check("2a list row has the customer's email, source 'Signed in'", r and r.get("email") == c1_email and r.get("emailSource") == "Signed in", r)
     check("2b row still has every earlier field", r and all(k in r for k in ("visitorCode", "firstSeenUtc", "cameFrom", "landingPage", "pages", "city", "device", "visits", "leadId", "leadName", "highlight")), r)
-    r2 = row_for(TOK, int(vid(k_staff)))
+    r3 = row_for(TOK, int(vid(k_staff)))
+    check("2c2 staff row has the admin's email, source 'Signed in'", r3 and r3.get("email") == ADMIN_EMAIL and r3.get("emailSource") == "Signed in", r3)
+    r2 = row_for(TOK, int(vid(k_anon)))
     check("2c anonymous row: no email", r2 is not None and r2.get("email") is None and r2.get("emailSource") is None, r2)
     s, b = api("GET", f"/crm/visitors/{vid(k1)}", token=TOK)
     check("2d visitor pop-up (detail) has the email", s == 200 and b["data"]["row"]["email"] == c1_email, (s, b))

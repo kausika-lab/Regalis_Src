@@ -3,7 +3,7 @@
 Site = REGALIS_WEB_BASE (default http://localhost:8080; its API = REGALIS_API_BASE, default :81).
 A temporary customer opens the sign-in page in a fresh browser (the tracker counts it as an anonymous visitor),
 signs in, and the tracker links the visitor to the account. A temporary admin then signs in on the same browser
-(staff are not recorded) and opens CRM > Website Visitors: the row shows the customer's email, the pop-up too.
+on a fresh browser profile (new visitor cookie; staff are recorded too since 22 Dec) and opens CRM > Website Visitors: the row shows the customer's email, the pop-up too.
 Temporary accounts are soft-deleted and the test visitor rows deleted at the end. Screenshots: SHOTS_DIR.
 The API ignores "HeadlessChrome" as a bot, so the user agent is overridden.
 """
@@ -31,7 +31,7 @@ staff = TempStaff(RUN)
 proc, ws, KEYS = None, None, []
 print(f"run {RUN}", flush=True)
 try:
-    TOK, ADMIN_EMAIL, ADMIN_PW, _ = admin_signin(staff)
+    TOK, ADMIN_EMAIL, ADMIN_PW, ADMIN_ID = admin_signin(staff)
     CID, C_EMAIL, C_PW = make_customer(staff, "ui1", f"QA CVE UI Customer {RUN}")
     port = 9300 + random.randint(0, 80)
     proc = subprocess.Popen([CHROME, "--headless=new", f"--remote-debugging-port={port}", f"--user-data-dir={os.environ.get('TEMP', '.')}\\rg-qa-cve-{RUN}",
@@ -120,10 +120,19 @@ try:
     go("/", 3)
     check("signed-in pages are still not tracked (page count unchanged)", one(f"SELECT PageViewCount FROM TRN_CrmVisitor WHERE VisitorKey={q(key or '')}") == pages)
 
-    # ---- the admin, same browser ----------------------------------------------------------------------
-    check("admin signed in (same browser)", signin(ADMIN_EMAIL, ADMIN_PW), js("location.pathname"))
+    # ---- the admin, same browser after clearing the visitor cookie (a different visitor) --------------
+    js("document.cookie='rg_vid=; Max-Age=0; path=/'; true")
+    js("localStorage.clear(); sessionStorage.clear(); true"); go("/login", 4)  # a new anonymous visitor
+    check("admin signed in (visitor cookie cleared)", signin(ADMIN_EMAIL, ADMIN_PW), js("location.pathname"))
     drain(2)
-    check("staff sign-in does not replace the customer on the visitor", one(f"SELECT ISNULL(CONVERT(varchar(20),UserId),'~') FROM TRN_CrmVisitor WHERE VisitorKey={q(key or '')}") == str(CID))
+    akey = cookie_key()
+    if akey: KEYS.append(akey)
+    check("the customer's visitor row still has the customer", one(f"SELECT ISNULL(CONVERT(varchar(20),UserId),'~') FROM TRN_CrmVisitor WHERE VisitorKey={q(key or '')}") == str(CID))
+    alinked = False
+    for _ in range(20):
+        if akey and one(f"SELECT ISNULL(CONVERT(varchar(20),UserId),'~') FROM TRN_CrmVisitor WHERE VisitorKey={q(akey)}") == str(ADMIN_ID): alinked = True; break
+        drain(0.5)
+    check("staff sign-in is recorded: the admin's visitor row has the admin account (22 Dec rule)", alinked, akey)
     vid = one(f"SELECT VisitorId FROM TRN_CrmVisitor WHERE VisitorKey={q(key or '')}")
     go("/admin/crm/visitors", 5)
     wait_for("document.querySelectorAll('table.crm-table tbody tr').length > 0", 15)

@@ -17,7 +17,7 @@ import { fileURLToPath } from "url";
 
 const front = process.argv[2];
 if (!front) throw new Error("usage: node apply.mjs <frontend dir>");
-const REV = "documents-1";
+const REV = "documents-2"; // documents-2 (25 Dec): Customer documents switched off
 const here = path.dirname(fileURLToPath(import.meta.url));
 const A = (f) => path.join(front, "assets", f);
 const changed = new Set();

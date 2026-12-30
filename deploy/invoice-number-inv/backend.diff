@@ -1,0 +1,88 @@
+diff --git a/backend/src/Regalis.Infrastructure/Persistence/Seed/SeedCatalogue.cs b/backend/src/Regalis.Infrastructure/Persistence/Seed/SeedCatalogue.cs
+index 3beb985..457d597 100644
+--- a/backend/src/Regalis.Infrastructure/Persistence/Seed/SeedCatalogue.cs
++++ b/backend/src/Regalis.Infrastructure/Persistence/Seed/SeedCatalogue.cs
+@@ -351,7 +351,9 @@ internal static class SeedCatalogue
+     internal static readonly (string Key, string Prefix, string? Fy)[] NumberSequences =
+     [
+         ("Booking", "REG-", null),
+-        ("Invoice", "REG/INV", "FY"), // FY placeholder resolved at seed time
++        // INV-000005: one running series, no financial year (16 Dec 2026). The service
++        // also continues past the highest INV- number already on an invoice.
++        ("Invoice", "INV-", null),
+         ("Payment", "PAY-", null),
+         ("WalletTransaction", "WTX-", null),
+         ("CustomerPass", "PASS-", null),
+diff --git a/backend/src/Regalis.Infrastructure/Services/NumberSequenceService.cs b/backend/src/Regalis.Infrastructure/Services/NumberSequenceService.cs
+index e7386bb..6885d63 100644
+--- a/backend/src/Regalis.Infrastructure/Services/NumberSequenceService.cs
++++ b/backend/src/Regalis.Infrastructure/Services/NumberSequenceService.cs
+@@ -25,16 +25,8 @@ public class NumberSequenceService(RegalisDbContext db) : INumberSequenceService
+ 
+         await using var command = connection.CreateCommand();
+         command.Transaction = db.Database.CurrentTransaction?.GetDbTransaction();
+-        // Latest financial-year row wins for year-scoped sequences (Invoice).
+-        command.CommandText = """
+-            UPDATE dbo.MST_NumberSequence
+-               SET CurrentValue += 1
+-            OUTPUT inserted.CurrentValue, inserted.Prefix, inserted.FinancialYear
+-             WHERE NumberSequenceId = (
+-                 SELECT TOP 1 NumberSequenceId FROM dbo.MST_NumberSequence
+-                  WHERE SequenceKey = @key
+-                  ORDER BY NumberSequenceId DESC);
+-            """;
++        // Latest financial-year row wins for year-scoped sequences.
++        command.CommandText = sequenceKey == SequenceKeys.Invoice ? NextInvoiceSql : NextSql;
+         var parameter = command.CreateParameter();
+         parameter.ParameterName = "@key";
+         parameter.Value = sequenceKey;
+@@ -50,7 +42,7 @@ public class NumberSequenceService(RegalisDbContext db) : INumberSequenceService
+         var prefix = reader.GetString(1);
+         var financialYear = reader.IsDBNull(2) ? null : reader.GetString(2);
+ 
+-        // REG-000123 · REG/INV/2026-27/00042 (A09)
++        // REG-000123 · INV-000005 · REG/QTN/2026-27/00042 (A09)
+         // Year-scoped sequences are the ones seeded with a FinancialYear, so the shape
+         // follows the data rather than a hard-coded key list. Behaviour for the rows
+         // that exist today (Invoice alone carries a year) is unchanged.
+@@ -75,4 +67,40 @@ public class NumberSequenceService(RegalisDbContext db) : INumberSequenceService
+             ? $"{row.Prefix}{value:D6}"
+             : $"{row.Prefix}/{row.FinancialYear}/{value:D5}";
+     }
++
++    private const string NextSql = """
++        UPDATE dbo.MST_NumberSequence
++           SET CurrentValue += 1
++        OUTPUT inserted.CurrentValue, inserted.Prefix, inserted.FinancialYear
++         WHERE NumberSequenceId = (
++             SELECT TOP 1 NumberSequenceId FROM dbo.MST_NumberSequence
++              WHERE SequenceKey = @key
++              ORDER BY NumberSequenceId DESC);
++        """;
++
++    /// <summary>Invoices (INV-000005, 16 Dec 2026): the next number continues from
++    /// whichever is higher, the counter or the highest number already on an invoice
++    /// with this prefix, deleted invoices included (UX_Invoice_Number still holds their
++    /// numbers). So a number put on an invoice by hand is never handed out again, and a
++    /// deleted invoice's number is never reused. The UPDATE's lock on the sequence row
++    /// still serializes concurrent callers, and the number commits or rolls back with
++    /// the caller's transaction, as before.</summary>
++    private const string NextInvoiceSql = """
++        SET NOCOUNT ON;
++        DECLARE @id int, @prefix nvarchar(50), @fy nvarchar(10), @max bigint = 0;
++        -- Lock the sequence row first, so the highest number is read under the lock.
++        SELECT TOP 1 @id = NumberSequenceId, @prefix = Prefix, @fy = FinancialYear
++          FROM dbo.MST_NumberSequence WITH (UPDLOCK, HOLDLOCK)
++         WHERE SequenceKey = @key
++         ORDER BY NumberSequenceId DESC;
++        IF @id IS NOT NULL AND @fy IS NULL
++            SELECT @max = ISNULL(MAX(TRY_CAST(
++                       SUBSTRING(InvoiceNumber, LEN(@prefix) + 1, 40) AS bigint)), 0)
++              FROM dbo.TRN_Invoice
++             WHERE LEFT(InvoiceNumber, LEN(@prefix)) = @prefix;
++        UPDATE dbo.MST_NumberSequence
++           SET CurrentValue = CASE WHEN @max > CurrentValue THEN @max ELSE CurrentValue END + 1
++        OUTPUT inserted.CurrentValue, inserted.Prefix, inserted.FinancialYear
++         WHERE NumberSequenceId = @id;
++        """;
+ }

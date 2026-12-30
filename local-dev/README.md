@@ -85,26 +85,12 @@ response here carries `no-store`. The file in the repo is untouched; this only a
 Set `REGALIS_SERVE_SW=1` in `local.env.cmd` when you need the real worker, to test offline
 behaviour or the install prompt. The website window says which mode it is in at startup.
 
-### The pass/desk shim (off by default)
+### The pass/desk shim (removed 25 Dec 2026)
 
-A day pass used to hold no desk at all: the purchase wrote one row to `TRN_CustomerPass`, which
-has no `WorkspaceId`, and no booking, so the desk a pass holder was going to sit at still read as
-free and could be sold again. The `deploy/pass-desk` kit fixes that — the buyer picks a desk and
-the purchase writes a real booking — but that is C#, and this machine has the .NET runtime
-without the SDK, so nobody here can build it. The Book Pass screen hides its desk picker when
-`GET /api/passes/desk-options` answers 404, which is what the built API does.
-
-Set **`REGALIS_PASS_DESK_SHIM=1`** in `local.env.cmd` and `local-dev/pass-desk-shim.mjs` answers
-that endpoint from SQL, and hooks `POST /api/passes/purchase` and `POST /api/passes/{id}/cancel`
-to write and cancel the holding booking. The whole flow then works here: pick a desk, buy, and
-watch that desk turn **Booked** in Book Workspace. The website window says when it is on.
-
-It is test scaffolding, not product code. It re-implements the kit's rules in SQL and the two can
-drift, so a test that passes against the shim proves the screen, the payload and the data design —
-not the API that will ship. One difference cannot be fixed from outside the API: the real
-`PurchaseAsync` writes the pass and its booking in one transaction, so a desk lost to another
-buyer rolls the purchase back; the shim can only act after the purchase has committed, and shouts
-in the server window if the desk is gone by then. Delete the file once the real endpoints land.
+`local-dev/pass-desk-shim.mjs` stood in for the pass-desk endpoints until the real API was built.
+It was removed once the kit had been built and tested against the real API on AMSTAGSERVER. If your
+`local.env.cmd` still sets `REGALIS_PASS_DESK_SHIM`, delete that line; nothing reads it now. On the
+local Dev stack the desk picker stays hidden until the Dev API is rebuilt with the pass-desk backend.
 
 ## Stopping and troubleshooting
 

@@ -187,7 +187,16 @@ function termEnd(iso, months) {
   const same = Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), Math.min(D, last));
   return new Date(same - 864e5).toISOString().slice(0, 10);
 }
-const TAKEN_LABEL = { Booked: "Booked", Blocked: "Booked" /* always-booked-cabin kit */, NoMonthlyPrice: "No monthly price" };
+const TAKEN_LABEL = { Booked: "Booked", Blocked: "Booked" /* always-booked-cabin kit */, NoMonthlyPrice: "No monthly price", WalkIn: "Walk-in only", TermOffSale: "Not offered" };
+/* monthly-terms-portal kit (30 Dec 2026): a term switched off on Admin > Workspaces stays on
+   the screen, greyed out and unselectable, the same way a taken workspace does. */
+const OFF_STYLE = { filter: "grayscale(1)", background: "var(--surface-inset)", boxShadow: "none", opacity: 0.6, cursor: "not-allowed" };
+const offBadge = () =>
+  e.jsx("span", {
+    className: "badge badge--neutral",
+    style: { fontSize: "var(--font-size-xs)", fontWeight: 600, whiteSpace: "nowrap" },
+    children: "Not available",
+  });
 function parseUtc(v) {
   return v instanceof Date
     ? v
@@ -498,6 +507,9 @@ function Ee(RGprops) {
     isMR && m % 60 !== 0 && ce(60);
   }, [isMR, m]);
   const [mMonths, setMMonths] = a.useState(null);
+  /* The terms on sale for this type here; null until known (the server refuses an off-sale
+     term whatever this screen shows). */
+  const [mTerms, setMTerms] = a.useState(null);
   const mEnd = mMonths && b ? termEnd(b, mMonths) : null;
 
   a.useEffect(() => {
@@ -553,6 +565,21 @@ function Ee(RGprops) {
   a.useEffect(() => {
     setVoPlan(null);
   }, [v, j]);
+  a.useEffect(() => {
+    setMTerms(null);
+    if (!isM || !j || !v) return;
+    let stale = !1;
+    fe(je.get("/availability/monthly-terms", { params: { locationId: Number(j), workspaceTypeId: Number(v) } }))
+      .then((t) => {
+        if (stale || !Array.isArray(t)) return;
+        setMTerms(t);
+        setMMonths((cur) => (cur && !t.includes(cur) ? null : cur));
+      })
+      .catch(() => {});
+    return () => {
+      stale = !0;
+    };
+  }, [isM, j, v]);
   a.useEffect(() => {
     if (!isVO || voPlans !== null) return;
     PASS.activePlans(2)
@@ -1194,7 +1221,24 @@ function Ee(RGprops) {
                             }),
                             e.jsx("div", {
                               className: "choice-grid",
-                              children: voPlans.map((t) =>
+                              children: [...MONTH_TERMS.filter((n) => !voPlans.some((u) => VOMONTHS(u) === n)).map((n) => ({ off: n })), ...voPlans]
+                                .sort((x2, y2) => (x2.off ?? VOMONTHS(x2)) - (y2.off ?? VOMONTHS(y2)))
+                                .map((t) => t.off ?
+                                e.jsxs(
+                                  "button",
+                                  {
+                                    type: "button",
+                                    className: "choice-card",
+                                    disabled: !0,
+                                    "aria-disabled": !0,
+                                    style: OFF_STYLE,
+                                    children: [
+                                      e.jsx("div", { className: "choice-card__title", children: termLabel(t.off) }),
+                                      offBadge(),
+                                    ],
+                                  },
+                                  "off" + t.off,
+                                ) :
                                 e.jsxs(
                                   "button",
                                   {
@@ -1253,6 +1297,9 @@ function Ee(RGprops) {
                                   type: "button",
                                   className: `choice-card${mMonths === t ? " choice-card--selected" : ""}`,
                                   onClick: () => setMMonths(t),
+                                  disabled: !!mTerms && !mTerms.includes(t),
+                                  "aria-disabled": (!!mTerms && !mTerms.includes(t)) || void 0,
+                                  style: mTerms && !mTerms.includes(t) ? OFF_STYLE : void 0,
                                   children: [
                                     e.jsx("div", {
                                       className: "choice-card__title",
@@ -1264,6 +1311,7 @@ function Ee(RGprops) {
                                         ? `${dayLabel(b)} to ${dayLabel(termEnd(b, t))}`
                                         : "Pick a start date",
                                     }),
+                                    mTerms && !mTerms.includes(t) && offBadge(),
                                   ],
                                 },
                                 t,
@@ -1369,7 +1417,7 @@ function Ee(RGprops) {
                       className: "choice-card__meta",
                       style: { margin: 0 },
                       children: isM
-                        ? "Every workspace of this type is taken for part of this term. Try a later start date or a shorter term."
+                        ? "No workspace of this type is free for this term. Try a later start date or another term."
                         : W
                           ? "Every workspace of this type is taken in that window. Try a different time, duration or workspace type."
                           : "No workspace of this type is free on every date. Try a shorter range or another workspace type.",

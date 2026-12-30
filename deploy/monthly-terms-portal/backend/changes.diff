@@ -1,0 +1,244 @@
+diff --git a/backend/src/Regalis.API/Controllers/AvailabilityController.cs b/backend/src/Regalis.API/Controllers/AvailabilityController.cs
+index 583774b..f6f080d 100644
+--- a/backend/src/Regalis.API/Controllers/AvailabilityController.cs
++++ b/backend/src/Regalis.API/Controllers/AvailabilityController.cs
+@@ -52,6 +52,15 @@ public class AvailabilityController(IAvailabilityService availabilityService,
+         OkEnvelope(await availabilityService.GetMonthlyWorkspacesAsync(
+             locationId, workspaceTypeId, startDate, months, ct));
+ 
++    /// <summary>The monthly terms on sale for a type at a location, e.g. [1, 3]. A term that
++    /// is missing is off sale for every workspace there.</summary>
++    [HttpGet("monthly-terms")]
++    [HasPermission(PermissionCodes.Booking.View)]
++    [ProducesResponseType(typeof(ApiResponse<List<int>>), StatusCodes.Status200OK)]
++    public async Task<IActionResult> GetMonthlyTerms([FromQuery] int locationId,
++        [FromQuery] int workspaceTypeId, CancellationToken ct) =>
++        OkEnvelope(await availabilityService.GetMonthlyTermsAsync(locationId, workspaceTypeId, ct));
++
+     /// <summary>Advisory single-workspace check.</summary>
+     [HttpPost("check")]
+     [HasPermission(PermissionCodes.Booking.View)]
+diff --git a/backend/src/Regalis.Application/Bookings/BookingDtos.cs b/backend/src/Regalis.Application/Bookings/BookingDtos.cs
+index ef25758..a053faf 100644
+--- a/backend/src/Regalis.Application/Bookings/BookingDtos.cs
++++ b/backend/src/Regalis.Application/Bookings/BookingDtos.cs
+@@ -20,7 +20,8 @@ public record AvailableWorkspaceDto(
+     bool IsAvailable = true);
+ 
+ /// <summary>A desk or cabin on the monthly booking screen. IsAvailable is false when it is
+-/// booked or blocked at any point in the term, or has no monthly price.</summary>
++/// booked or blocked at any point in the term, has no monthly price, or the term is off
++/// sale for it.</summary>
+ public record MonthlyWorkspaceDto(
+     int WorkspaceId,
+     string WorkspaceCode,
+@@ -32,7 +33,7 @@ public record MonthlyWorkspaceDto(
+     string? Equipment,
+     IReadOnlyList<string> Amenities,
+     bool IsAvailable,
+-    // "Booked", "Blocked" or "NoMonthlyPrice" when not available.
++    // "Booked", "Blocked", "NoMonthlyPrice", "WalkIn" or "TermOffSale" when not available.
+     string? UnavailableReason);
+ 
+ // ── Monthly desk / cabin booking ────────────────────────────────────────────
+@@ -172,6 +173,10 @@ public interface IAvailabilityService
+     Task<List<MonthlyWorkspaceDto>> GetMonthlyWorkspacesAsync(int locationId, int workspaceTypeId,
+         DateOnly startDate, int months, CancellationToken ct = default);
+ 
++    /// <summary>The monthly terms (of 1, 3, 6, 12) that at least one bookable desk or cabin
++    /// of the type offers at the location. The booking screen greys out the others.</summary>
++    Task<List<int>> GetMonthlyTermsAsync(int locationId, int workspaceTypeId, CancellationToken ct = default);
++
+     /// <summary>Advisory check (no locks) — frontend convenience only. The engine
+     /// re-verifies under range locks inside the booking transaction.</summary>
+     Task<AvailabilityCheckResponse> CheckAsync(AvailabilityCheckRequest request, CancellationToken ct = default);
+diff --git a/backend/src/Regalis.Infrastructure/Services/AvailabilityService.cs b/backend/src/Regalis.Infrastructure/Services/AvailabilityService.cs
+index 1dbfedd..1df4d3a 100644
+--- a/backend/src/Regalis.Infrastructure/Services/AvailabilityService.cs
++++ b/backend/src/Regalis.Infrastructure/Services/AvailabilityService.cs
+@@ -182,14 +182,17 @@ public class AvailabilityService(RegalisDbContext db, ISettingService settings,
+                 .Select(k => k.WorkspaceId).Distinct().ToListAsync(ct))
+             .ToHashSet();
+ 
++        var onSale = await MonthlyTermsOnSale.LoadAsync(settings, ct);
++
+         return workspaces
+             .OrderBy(w => w.WorkspaceCode)
+             .Select(w =>
+             {
+-                // Hot desks always show as booked on the monthly list.
+-                var reason = MonthlyTerm.IsHotDesk(w.WorkspaceName) || booked.Contains(w.WorkspaceId) ? "Booked"
++                var reason = w.PricePerMonth is not > 0
++                        ? MonthlyTerm.IsHotDesk(w.WorkspaceName) ? "WalkIn" : "NoMonthlyPrice"
++                    : !onSale.IsOnSale(w.WorkspaceId, months) ? "TermOffSale"
++                    : booked.Contains(w.WorkspaceId) ? "Booked"
+                     : blocked.Contains(w.WorkspaceId) ? "Blocked"
+-                    : w.PricePerMonth is not > 0 ? "NoMonthlyPrice"
+                     : null;
+                 return new MonthlyWorkspaceDto(
+                     w.WorkspaceId, w.WorkspaceCode, w.WorkspaceName, w.WorkspaceType.TypeName,
+@@ -200,6 +203,17 @@ public class AvailabilityService(RegalisDbContext db, ISettingService settings,
+             .ToList();
+     }
+ 
++    public async Task<List<int>> GetMonthlyTermsAsync(int locationId, int workspaceTypeId,
++        CancellationToken ct = default)
++    {
++        var ids = await BookableWorkspacesQuery(locationId, workspaceTypeId)
++            .Where(w => w.PricePerMonth > 0 && MonthlyTerm.MonthlyTypeCodes.Contains(w.WorkspaceType.TypeCode))
++            .Select(w => w.WorkspaceId)
++            .ToListAsync(ct);
++        var onSale = await MonthlyTermsOnSale.LoadAsync(settings, ct);
++        return MonthlyTerm.AllowedMonths.Where(m => ids.Any(id => onSale.IsOnSale(id, m))).ToList();
++    }
++
+     public async Task<AvailabilityCheckResponse> CheckAsync(AvailabilityCheckRequest request,
+         CancellationToken ct = default)
+     {
+diff --git a/backend/src/Regalis.Infrastructure/Services/BookingService.cs b/backend/src/Regalis.Infrastructure/Services/BookingService.cs
+index 499c60d..afc440e 100644
+--- a/backend/src/Regalis.Infrastructure/Services/BookingService.cs
++++ b/backend/src/Regalis.Infrastructure/Services/BookingService.cs
+@@ -111,10 +111,6 @@ public class BookingService(
+         {
+             throw new BusinessRuleException("Only desks and cabins are booked by the month.");
+         }
+-        if (MonthlyTerm.IsHotDesk(workspace.WorkspaceName))
+-        {
+-            throw new BusinessRuleException($"{workspace.WorkspaceName} is booked.");
+-        }
+         if (workspace.PricePerMonth is not > 0)
+         {
+             throw new BusinessRuleException(
+@@ -122,6 +118,14 @@ public class BookingService(
+         }
+         var advanceDays = await settings.GetIntAsync(AppSettingKeys.Booking.AdvanceDays, 60, ct);
+         var window = MonthlyTerm.For(workspace.Location, request.StartDate, request.Months, clock.UtcNow, advanceDays);
++        // The screen greys this out; the workspace and term come from the client, so check here too.
++        var onSale = await MonthlyTermsOnSale.LoadAsync(settings, ct);
++        if (!onSale.IsOnSale(workspace.WorkspaceId, request.Months))
++        {
++            throw new BusinessRuleException(
++                $"{workspace.WorkspaceName} is not offered for {MonthlyTerm.Term(request.Months)}. Choose another term or workspace.",
++                "MONTHLY_TERM_NOT_OFFERED");
++        }
+         var price = await TaxedAsync(workspace.PricePerMonth.Value * request.Months, ct);
+         return (workspace, window, price);
+     }
+diff --git a/backend/src/Regalis.Infrastructure/Services/DailyBookingAvailabilityService.cs b/backend/src/Regalis.Infrastructure/Services/DailyBookingAvailabilityService.cs
+index 2f112f9..69e7443 100644
+--- a/backend/src/Regalis.Infrastructure/Services/DailyBookingAvailabilityService.cs
++++ b/backend/src/Regalis.Infrastructure/Services/DailyBookingAvailabilityService.cs
+@@ -70,7 +70,7 @@ public class DailyBookingAvailabilityService(RegalisDbContext db, ICurrentUser c
+ 		var workspaces = await (from w in db.Workspaces.AsNoTracking()
+ 			where w.IsActive && locIds.Contains(w.LocationId) && typeIds.Contains(w.WorkspaceTypeId)
+ 			orderby w.WorkspaceCode
+-			select new { w.WorkspaceId, w.WorkspaceCode, w.WorkspaceName, w.LocationId, w.IsBookable, w.Status }).ToListAsync(ct);
++			select new { w.WorkspaceId, w.WorkspaceCode, w.WorkspaceName, w.LocationId, w.IsBookable, w.Status, w.PricePerMonth }).ToListAsync(ct);
+ 		List<int> wsIds = workspaces.Select(w => w.WorkspaceId).ToList();
+ 
+ 		(DateTime dayStartUtc, DateTime dayEndUtc) = DailyBookingReportRules.DayBoundsUtc(day);
+@@ -108,8 +108,8 @@ public class DailyBookingAvailabilityService(RegalisDbContext db, ICurrentUser c
+ 			DateTime closeUtc = IstClock.ToUtc(day.ToDateTime(loc.WorkingHoursEnd));
+ 			bool openDay = (loc.WorkingDays ?? string.Empty).Split(',').Select(x => x.Trim().ToUpperInvariant()).Contains(day.DayOfWeek.ToString().Substring(0, 3).ToUpperInvariant())
+ 				&& loc.WorkingHoursEnd > loc.WorkingHoursStart;
+-			string? note = cat == DailyBookingReportRules.Desk && MonthlyTerm.IsHotDesk(w.WorkspaceName)
+-				? "Hot desks are not sold by the month, so the monthly picker on /book always lists them as Booked."
++			string? note = cat == DailyBookingReportRules.Desk && MonthlyTerm.IsHotDesk(w.WorkspaceName) && w.PricePerMonth is not > 0
++				? "This hot desk has no monthly price, so the monthly picker on /book lists it as walk-in only."
+ 				: null;
+ 
+ 			List<DailyAvailabilityBusyDto> busy = spans.Where(s => s.WorkspaceId == w.WorkspaceId && s.StartUtc < closeUtc && openUtc < s.EndUtc)
+diff --git a/backend/src/Regalis.Infrastructure/Services/MonthlyTerm.cs b/backend/src/Regalis.Infrastructure/Services/MonthlyTerm.cs
+index 3364247..2c585d1 100644
+--- a/backend/src/Regalis.Infrastructure/Services/MonthlyTerm.cs
++++ b/backend/src/Regalis.Infrastructure/Services/MonthlyTerm.cs
+@@ -18,9 +18,9 @@ public static class MonthlyTerm
+ 
+     public static readonly string[] MonthlyTypeCodes = ["DESK", "CABIN"];
+ 
+-    /// <summary>Hot desks are never booked by the month: the pick list always shows them
+-    /// as booked. A hot desk is a DESK whose name starts "Hot Desk" (there is no type of
+-    /// its own).</summary>
++    /// <summary>A hot desk is a DESK whose name starts "Hot Desk" (there is no type of its
++    /// own). It is walk-in only while it has no monthly price; with one, it is booked by the
++    /// month on the terms ticked for it, like any other desk.</summary>
+     public static bool IsHotDesk(string? workspaceName) =>
+         workspaceName is not null &&
+         workspaceName.TrimStart().StartsWith("Hot Desk", StringComparison.OrdinalIgnoreCase);
+diff --git a/backend/src/Regalis.Infrastructure/Services/MonthlyTermsOnSale.cs b/backend/src/Regalis.Infrastructure/Services/MonthlyTermsOnSale.cs
+new file mode 100644
+index 0000000..8aebe58
+--- /dev/null
++++ b/backend/src/Regalis.Infrastructure/Services/MonthlyTermsOnSale.cs
+@@ -0,0 +1,57 @@
++using System.Text.Json;
++using Regalis.Application.Abstractions;
++using Regalis.Shared.Constants;
++
++namespace Regalis.Infrastructure.Services;
++
++/// <summary>
++/// Which monthly terms each desk or cabin is offered on: the "On sale" ticks on
++/// Admin > Workspaces, kept as JSON in Workspace.MonthlyTerms, e.g. {"9":[1,3],"14":[1]}.
++/// A workspace that is absent has every term on sale, and so does everything when the
++/// setting is missing or unreadable: the same reading as the admin screen.
++/// </summary>
++public sealed class MonthlyTermsOnSale
++{
++    private readonly Dictionary<int, HashSet<int>> _terms;
++
++    private MonthlyTermsOnSale(Dictionary<int, HashSet<int>> terms) => _terms = terms;
++
++    public static async Task<MonthlyTermsOnSale> LoadAsync(ISettingService settings, CancellationToken ct) =>
++        Parse(await settings.GetStringAsync(AppSettingKeys.Booking.MonthlyTerms, "{}", ct));
++
++    public bool IsOnSale(int workspaceId, int months) =>
++        !_terms.TryGetValue(workspaceId, out var on) || on.Contains(months);
++
++    public static MonthlyTermsOnSale Parse(string json)
++    {
++        var terms = new Dictionary<int, HashSet<int>>();
++        try
++        {
++            using var doc = JsonDocument.Parse(json);
++            if (doc.RootElement.ValueKind == JsonValueKind.Object)
++            {
++                foreach (var entry in doc.RootElement.EnumerateObject())
++                {
++                    if (!int.TryParse(entry.Name, out var id) || entry.Value.ValueKind != JsonValueKind.Array)
++                    {
++                        continue;
++                    }
++                    var on = new HashSet<int>();
++                    foreach (var item in entry.Value.EnumerateArray())
++                    {
++                        if (item.ValueKind == JsonValueKind.Number && item.TryGetInt32(out var months))
++                        {
++                            on.Add(months);
++                        }
++                    }
++                    terms[id] = on;
++                }
++            }
++        }
++        catch (JsonException)
++        {
++            terms.Clear();
++        }
++        return new MonthlyTermsOnSale(terms);
++    }
++}
+diff --git a/backend/src/Regalis.Shared/Constants/AppSettingKeys.cs b/backend/src/Regalis.Shared/Constants/AppSettingKeys.cs
+index cc6ac36..1eddeb1 100644
+--- a/backend/src/Regalis.Shared/Constants/AppSettingKeys.cs
++++ b/backend/src/Regalis.Shared/Constants/AppSettingKeys.cs
+@@ -93,6 +93,8 @@ public static class AppSettingKeys
+         public const string MaxMinutes = "Booking.MaxMinutes";
+         public const string AdvanceDays = "Booking.AdvanceDays";
+         public const string PendingHoldMinutes = "Booking.PendingHoldMinutes";
++        /// <summary>JSON: the monthly terms on sale per workspace (the ticks on Admin > Workspaces).</summary>
++        public const string MonthlyTerms = "Workspace.MonthlyTerms";
+     }
+ 
+     public static class Cancellation

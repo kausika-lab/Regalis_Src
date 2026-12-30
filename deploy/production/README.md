@@ -227,3 +227,23 @@ page (`PassesPage-CxAkHUg-.js`, sw.js revision `pass-card-trim-1`).
 - **Checks**: live chunk contains `/passes/desk-options`, live sw.js reads `pass-desk-1`, `/`, `/login`, `/passes`, `/help`, `/api/settings/public` 200, API Healthy, no errors in the log. Restart signed everyone out once. Not signed-in tested on live.
 - **UAT**: `Regalis_Src` pulled to main `6376b5e`; its earlier local changes are in `git stash` ("UAT local state before pass-desk pull 20261225_1536") and copied to `C:\inetpub\wwwroot\Regalis_Src_backup_20261225_1536_before_pull`. UAT's API (28 Oct build, default SQL instance, `RegalisWorkSpace_UAT`) was **not** updated - its database is months of migrations behind.
 - **Backup / rollback**: `C:\inetpub\wwwroot\Regalis_Prod_backup_20261225_1537_pass_desk` (api + frontend) and `RegalisWorkSpace_PROD_20261225_1537_pass_desk.bak`. Roll back: stop `regalis-prod-api`, robocopy the backup `api` back, start; copy the four frontend files back. Passes bought meanwhile keep their `TRN_Booking` rows (`BookingSource = 3`).
+
+## 30 Dec 2026 (morning): monthly terms ticks on the admin Workspaces screen (UAT skipped)
+
+- **Kit** `deploy/workspace-monthly-terms` (main `2166bce`), admin half. **Database**: `20261229000000_WorkspaceMonthlyTermsSetting.sql`.
+- **Frontend**: released as `WorkspacesPage-WC3.js`, because Cloudflare had the old `WC2` cached for a year. **Rename a chunk when
+  changing it** unless `web.config` lists it as no-cache. Do not re-run that kit's `.cmd`: it only knows WC2.
+- The `Tenant*-TL1.js` chunks (saas-tenancy, unfinished, not linked from the app) are **not** on production.
+- **Backups**: `C:\inetpub\wwwroot\Regalis_Prod_backup_20261230_1126_monthly_terms_frontend` and `RegalisWorkSpace_PROD_20261230_1126_monthly_terms.bak`.
+
+## 30 Dec 2026 (evening): the monthly terms ticks take effect for customers (UAT skipped)
+
+- **Kit** `deploy/monthly-terms-portal`: off-sale terms are greyed out on Book a Workspace and refused by the API; ticks on every hot
+  desk and on Virtual Office (these switch the `MEM-VIRTUAL-*` plans); a hot desk with a monthly price is bookable by the month.
+- **API**: `C:\RegalisBuild` branch `release-20261230`, published to `publish_20261230`; `Regalis.*` dll/exe/xml only. No migration.
+- **Frontend**: `WorkspacesPage-WC5.js` (new), `BookWorkspacePage-MB2.js`, `index-DI5X4c9f.js`, `sw.js` (`monthly-terms-portal-1`).
+  `env.js` and `web.config` not touched.
+- **Tests** on `RegalisWorkSpace_PRODTEST`: kit suite 42/42, smoke 36/36. Not signed-in tested on live. The restart signed everyone out once.
+- **Backups**: `C:\inetpub\wwwroot\Regalis_Prod_backup_20261230_2231_monthly_terms_portal` (api + frontend) and
+  `RegalisWorkSpace_PROD_20261230_2231_monthly_terms_portal.bak`. To roll back: stop `regalis-prod-api`, copy the backup's `Regalis.*`
+  api files back, start it, then copy back `BookWorkspacePage-MB2.js`, `index-DI5X4c9f.js` and `sw.js`. No database step.
